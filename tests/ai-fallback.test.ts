@@ -20,6 +20,7 @@ import {
 } from "../src/services/ai/index.ts";
 import { CliAIProvider } from "../src/services/ai/base.ts";
 import { getConfig, saveConfig } from "../src/services/config.ts";
+import { resetFlags } from "../src/services/runtime.ts";
 
 /** A provider whose every invocation is scripted, so no CLI is ever spawned. */
 class FakeProvider extends CliAIProvider {
@@ -164,8 +165,11 @@ describe("extractFailureDetail", () => {
 });
 
 describe("runAIWithFallback", () => {
-  beforeEach(() => resetProviderExhaustion());
-  afterEach(() => resetProviderExhaustion());
+  // Runtime flags are process-wide and bun runs every file in one process.
+  // An earlier file can leave --no-ai or --dry-run set, which makes
+  // runAIWithFallback refuse before it reaches the chain under test.
+  beforeEach(() => { resetFlags(); resetProviderExhaustion(); });
+  afterEach(() => { resetFlags(); resetProviderExhaustion(); });
 
   it("returns the first successful attempt without trying later ones", async () => {
     const codex = new FakeProvider("codex", {

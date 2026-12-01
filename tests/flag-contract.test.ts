@@ -1,12 +1,17 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 import { Command } from "commander";
 import { applyGlobalFlags, DRY_RUN_CAPABLE, JSON_CAPABLE, REPO_SCOPED } from "../src/utils/flags.ts";
 import { createProgram } from "../src/index.ts";
+import { resetFlags } from "../src/services/runtime.ts";
 
 const program = await createProgram();
 const registered = new Set(program.commands.map((c) => c.name()));
 
 describe("global flag contract", () => {
+  // Parsing a command runs the preAction hook, which writes the process-wide
+  // runtime flags (AI is off by default). Put them back for the next file.
+  afterEach(() => resetFlags());
+
   it("delivers duplicated parent options to the selected subcommand", async () => {
     const testProgram = new Command();
     const domain = testProgram.command("plugin [action]").option("--from <path>");
