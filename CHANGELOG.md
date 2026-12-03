@@ -3,7 +3,7 @@
 All notable changes to this project are documented here.
 This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 0.7.0-beta.1 - 2026-12-02
 
 ### Added
 
@@ -145,7 +145,6 @@ This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and show terminal progress on stderr. Sort discovery gaps and lost items.
 - Suggest distinct, unused recovery branch names. Label completed restack
   pre-images separately when the saved checkpoint matches the branch tip.
-
 - `tidy --fetch` snapshots can now be approved. They bind the exact refs and
   OIDs the fetch observed instead of its timestamp, and the fetch is reported as
   a completed `fetch:<clone>:<remote>` effect, including in a dry run.

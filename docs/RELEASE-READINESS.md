@@ -1,11 +1,38 @@
 # Release readiness
 
-The source candidate is **0.6.0-beta.1**, prepared from `feat/v0.6-projects`
+## v0.7 gates, 2026-12-02
+
+The source candidate is **0.7.0-beta.1**, prepared on `release/v0.7.0-beta.1`
+from `main` at `29f4c7f`. These are local receipts from macOS arm64 with Bun
+1.4.4-canary.1. CI and the release workflow rerun every gate on stable Bun 1.4.4
+and on Linux and Windows.
+
+| Gate | Command | Receipt |
+| --- | --- | --- |
+| Typecheck | `bun run typecheck` | Passed |
+| Lint | `bun run lint` | Passed |
+| Source tests | `bun test --timeout 30000` | 1,113 pass, one skip, one failure; 1,115 tests across 97 files, run on `29f4c7f` before the version bump |
+| Agent evidence | `bun run bench:agent` | Passed |
+| Lean bundle | `bun run build` | 776,972 bytes; below CI limit of 854,236 |
+| Manual freshness | `bun run man --check` | Passed |
+| Skill/reference freshness | `bun run skill:reference --check` | Passed |
+| Installed native smoke | `make smoke` | Passed, 10/10 checks, macOS arm64 |
+
+The one failure was a fixture timeout, not a wrong result.
+`stack-submit-approval.test.ts` gives its CLI fixture 10 seconds. On a machine
+at a load average near 20 the command took longer, then exited 0 with the
+expected result. The file passes alone, 6 of 6.
+
+Not covered here: the Developer-ID-signed, notarized DMG. It needs the
+maintainer's signing identity and notary profile, so it is built separately and
+added to the draft release before publishing. See [packaging](PACKAGING.md).
+
+## v0.6 gates, 2026-10-22
+
+The v0.6 source candidate was **0.6.0-beta.1**, prepared from `feat/v0.6-projects`
 commit `4d01687` in the isolated Phase 4B worktree. This is release preparation,
 with no tag, publication, or GitHub writes. Source, installed artifacts, live
 providers, platform security, and distribution remain separate gates.
-
-## v0.6 gates, 2026-10-22
 
 | Gate | Command | Phase 4B receipt |
 | --- | --- | --- |
