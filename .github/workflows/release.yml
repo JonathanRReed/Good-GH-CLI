@@ -184,7 +184,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download v0.4.0-beta.2 --repo JonathanRReed/Good-GH-CLI --pattern '${{ matrix.asset }}' --pattern '${{ matrix.asset }}.sha256' --dir previous
+        run: gh release download v0.6.0-beta.1 --repo JonathanRReed/Good-GH-CLI --pattern '${{ matrix.asset }}' --pattern '${{ matrix.asset }}.sha256' --dir previous
       - name: Extract the previous signed macOS release for rollback
         if: runner.os == 'macOS'
         shell: bash
@@ -192,10 +192,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release download v0.4.0-beta.2 --repo JonathanRReed/Good-GH-CLI --pattern 'Good-GH-CLI-0.4.0-beta.2-universal.dmg*' --dir previous
-          (cd previous; shasum -a 256 -c Good-GH-CLI-0.4.0-beta.2-universal.dmg.sha256)
+          gh release download v0.6.0-beta.1 --repo JonathanRReed/Good-GH-CLI --pattern 'Good-GH-CLI-0.6.0-beta.1-universal.dmg*' --dir previous
+          (cd previous; shasum -a 256 -c Good-GH-CLI-0.6.0-beta.1-universal.dmg.sha256)
           MOUNT="$RUNNER_TEMP/ggh-previous-mount"
-          hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT" previous/Good-GH-CLI-0.4.0-beta.2-universal.dmg
+          hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT" previous/Good-GH-CLI-0.6.0-beta.1-universal.dmg
           trap 'hdiutil detach "$MOUNT"' EXIT
           codesign --verify --strict "$MOUNT/bin/ggh"
           cp "$MOUNT/bin/ggh" previous/${{ matrix.asset }}
