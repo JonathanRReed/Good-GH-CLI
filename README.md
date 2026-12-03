@@ -7,11 +7,9 @@ I hated the GitHub CLI. This makes it bearable. `ggh` is the GitHub CLI it shoul
 
 ## Install
 
-The latest release is `0.6.0-beta.1`. For released binaries, checksums, PATH setup, and dependencies, follow the [installation guide](docs/INSTALL.md) and the selected version's [release notes](https://github.com/JonathanRReed/Good-GH-CLI/releases).
+The latest release is `0.7.0-beta.1`. For released binaries, checksums, PATH setup, and dependencies, follow the [installation guide](docs/INSTALL.md) and the selected version's [release notes](https://github.com/JonathanRReed/Good-GH-CLI/releases).
 
 Standalone binaries need Git 2.31+, plus `gh` for GitHub operations. They need neither Bun nor Node. Bare macOS binaries are ad-hoc signed; a signed, notarized DMG is a separate artifact. Check that release's receipts.
-
-This README follows `main`. `ggh inbox` and the other changes under 0.7.0-beta.1 in the [changelog](CHANGELOG.md) are not in `0.6.0-beta.1`.
 
 Build this candidate from a checkout with Bun 1.4.4 (pinned in `.bun-version`):
 
