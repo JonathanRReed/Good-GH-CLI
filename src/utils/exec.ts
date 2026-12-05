@@ -1,4 +1,4 @@
-import { getFlags } from "../services/runtime.ts";
+import { getFlags, isNonInteractive } from "../services/runtime.ts";
 import { isAbsolute, join } from "node:path";
 
 export interface RunOptions {
@@ -139,6 +139,29 @@ export function commandExists(command: string): boolean {
   return found;
 }
 
+const GIT_REPO_OVERRIDE_KEYS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"] as const;
+const GIT_HARDENED_CONFIG: readonly [string, string][] = [
+  ["maintenance.auto", "false"],
+  ["gc.auto", "0"],
+];
+
+function isGitCommand(command: string): boolean {
+  const lower = command.toLowerCase();
+  return lower === "git" || lower === "git.exe" || lower.endsWith("/git") || lower.endsWith("\\git") || lower.endsWith("\\git.exe");
+}
+
+function appendGitConfigEnv(env: NodeJS.ProcessEnv, entries: readonly [string, string][]): void {
+  const raw = env.GIT_CONFIG_COUNT?.trim();
+  if (raw !== undefined && raw !== "" && !/^\d+$/.test(raw)) return;
+  let count = raw ? Number.parseInt(raw, 10) : 0;
+  for (const [key, value] of entries) {
+    env[`GIT_CONFIG_KEY_${count}`] = key;
+    env[`GIT_CONFIG_VALUE_${count}`] = value;
+    count++;
+  }
+  env.GIT_CONFIG_COUNT = String(count);
+}
+
 /**
  * Bun-native subprocess runner (drop-in replacement for the execa patterns used here).
  * Captures stdout/stderr as text, supports inherited stdio, stdin input, timeouts,
@@ -147,14 +170,30 @@ export function commandExists(command: string): boolean {
 export async function run(command: string, args: string[], options: RunOptions = {}): Promise<RunResult> {
   const inherit = options.stdio === "inherit" && !getFlags().json;
   const tee = inherit && options.teeStderr === true;
-  const inheritedEnv = { ...process.env, ...options.env };
+  const isGit = isGitCommand(command);
+  const inheritedEnv: NodeJS.ProcessEnv = { ...process.env };
+  if (isGit && options.cwd !== undefined) {
+    for (const key of GIT_REPO_OVERRIDE_KEYS) delete inheritedEnv[key];
+  }
+  if (options.env) {
+    for (const [key, value] of Object.entries(options.env)) {
+      if (value === undefined) delete inheritedEnv[key];
+      else inheritedEnv[key] = value;
+    }
+  }
   const allowed = new Set([
     "PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE",
     "SystemRoot", "SYSTEMROOT", "WINDIR", "PATHEXT", "USERPROFILE",
     ...options.envAllowlist ?? [],
   ]);
-  const env = options.envAllowlist === undefined ? inheritedEnv
+  const env: NodeJS.ProcessEnv = options.envAllowlist === undefined ? inheritedEnv
     : Object.fromEntries(Object.entries(inheritedEnv).filter(([key]) => allowed.has(key)));
+  if (isGit) {
+    if ((!inherit || isNonInteractive()) && options.env?.GIT_TERMINAL_PROMPT === undefined) {
+      env.GIT_TERMINAL_PROMPT = "0";
+    }
+    appendGitConfigEnv(env, GIT_HARDENED_CONFIG);
+  }
   const proc = Bun.spawn([command, ...args], {
     cwd: options.cwd,
     env,
