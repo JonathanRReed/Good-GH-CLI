@@ -1,13 +1,16 @@
 import type { Command } from "commander";
-import { getFlags } from "../services/runtime.ts";
+import { getFlags, recordCompletedEffect, recordUncertainEffect, setCommandMutates } from "../services/runtime.ts";
 import {
   filterReviewComments,
   getActivePullRequest,
   getPullRequestDiff,
+  readAttachmentBodyFile,
   submitPullRequestReview,
   viewPullRequest,
   type ReviewComment,
 } from "../services/github.ts";
+import { classifyGitHubError, ghApi, parseRepoFlag } from "../services/github/client.ts";
+import { responseValidators } from "../services/github/response.ts";
 import {
   generateReviewWithFallback,
   type AIAttempt,
@@ -72,29 +75,115 @@ function severityTag(severity: ReviewFinding["severity"]): string {
   return pc.dim("nit");
 }
 
+type ReviewEvent = "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
+interface PrReviewOptions {
+  guidance?: string; approve?: boolean; requestChanges?: boolean; comment?: boolean;
+  local?: boolean; fix?: boolean; yes?: boolean;
+  body?: string; bodyFile?: string; matchHeadCommit?: string;
+}
+
+const COMMIT_SHA = /^[a-f0-9]{40}$/i;
+const REVIEW_STATES = { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" } as const;
+const { object, integer, string } = responseValidators({ label: "pull request review", source: " from GitHub" });
+
+async function postManualReview(number: number | undefined, options: PrReviewOptions): Promise<void> {
+  setCommandMutates(false);
+  const verdicts: ReviewEvent[] = [];
+  if (options.approve) verdicts.push("APPROVE");
+  if (options.requestChanges) verdicts.push("REQUEST_CHANGES");
+  if (options.comment) verdicts.push("COMMENT");
+  const event = verdicts[0];
+  if (!event || verdicts.length !== 1 || number === undefined) {
+    fail("Pass a PR number and exactly one of --approve, --request-changes, or --comment.", { code: "invalid_arguments" }); return;
+  }
+  if (options.local || options.fix || options.guidance !== undefined || (options.body === undefined) === (options.bodyFile === undefined)) {
+    fail("Pass exactly one of --body or --body-file for a manual review. Omit --local, --fix, and --guidance.", { code: "invalid_arguments" }); return;
+  }
+  const expectedHead = options.matchHeadCommit?.toLowerCase();
+  if (expectedHead !== undefined && !COMMIT_SHA.test(expectedHead)) {
+    fail("--match-head-commit requires a full 40-character commit SHA.", { code: "invalid_arguments" }); return;
+  }
+  let body: string | undefined;
+  try { body = options.bodyFile === undefined ? options.body : readAttachmentBodyFile(options.bodyFile); }
+  catch (error) { fail(String(error), { code: "invalid_arguments" }); return; }
+  if (!body?.trim()) { fail("The review body is empty.", { code: "invalid_arguments" }); return; }
+  const repo = getFlags().repo ?? process.env.GH_REPO;
+  const target = `${event} on PR #${number}${repo ? ` in ${repo}` : ""}${expectedHead ? ` at ${expectedHead}` : ""}`;
+  if (dryRun(`post ${target} with body ${JSON.stringify(body)}`)) {
+    jsonOut({ status: "planned", number, event, body, matchHeadCommit: expectedHead, repo }); return;
+  }
+  if (!(await confirmOrAbort(`Post ${target}?`, { assumeYes: options.yes, initialValue: false }))) return;
+
+  const effect = `pr_review_posted:${number}`;
+  let posting = false;
+  try {
+    const pr = await viewPullRequest(number);
+    if (!pr) { fail(`PR #${number} was not found.`, { code: "not_found" }); return; }
+    const headSha = string(pr.headRefOid).toLowerCase();
+    if (pr.number !== number || !COMMIT_SHA.test(headSha)) throw new Error("GitHub returned an invalid PR number or head SHA.");
+    if (expectedHead !== undefined && expectedHead !== headSha) {
+      fail(`PR #${number} head moved from ${expectedHead} to ${headSha}. Review the new head before posting.`, { code: "precondition_failed" }); return;
+    }
+    const prUrl = new URL(string(pr.url));
+    const suffix = `/pull/${number}`;
+    if (!prUrl.pathname.endsWith(suffix)) throw new Error("GitHub returned an invalid pull request URL.");
+    const targetRepo = parseRepoFlag(`${prUrl.host}${prUrl.pathname.slice(0, -suffix.length)}`);
+    if (!targetRepo) throw new Error("Could not determine the repository for this review.");
+
+    posting = true;
+    setCommandMutates(true);
+    const { stdout } = await ghApi(["--method", "POST", `repos/${targetRepo.nameWithOwner}/pulls/${number}/reviews`, "--input", "-", "--hostname", targetRepo.host], {
+      input: JSON.stringify({ event, body, commit_id: headSha }),
+    });
+    const review = object(JSON.parse(stdout));
+    const reviewId = integer(review.id);
+    const url = string(review.html_url);
+    if (review.state !== REVIEW_STATES[event] || review.commit_id !== headSha || reviewId === 0 || !url) {
+      throw new Error("GitHub did not confirm the verdict at the requested commit.");
+    }
+    recordCompletedEffect(effect);
+    if (!jsonOut({ number, event, headSha, reviewId, url })) p.log.success(`Posted ${event} on PR #${number}: ${url}`);
+  } catch (error) {
+    const failure = classifyGitHubError(error, "pull request review");
+    if (posting && (failure.kind === "unknown" || failure.kind === "network")) {
+      recordUncertainEffect(effect);
+      fail(`${failure.message} Check the PR before retrying.`, { code: "outcome_uncertain" });
+    } else {
+      setCommandMutates(false);
+      failFromGitHub(failure);
+    }
+  }
+}
+
 export function registerPrReviewCommand(pr: Command): void {
   pr.command("review [prNumber]")
-    .description("Review a Pull Request with AI and post the findings as real review comments")
+    .description("Review a pull request with AI or post your own verdict")
     .option("-g, --guidance <text>", "Steer the review, e.g. 'focus on error handling'")
     .option("--approve", "Submit as an approval")
     .option("--request-changes", "Submit as a change request")
     .option("--comment", "Submit as comments only (default)")
+    .option("--body <text>", "Post a manual verdict with this review body")
+    .option("--body-file <path>", "Read a manual review body from a file or - for stdin")
+    .option("--match-head-commit <sha>", "Require this PR head for a manual verdict")
     .option("--local", "Print the review without posting anything")
     .option("--fix", "Generate and offer to apply AI-suggested fixes for each finding")
-    .option("-y, --yes", "Post every finding without picking through them")
-    .action(async (prNumber?: string, options?: {
-      guidance?: string; approve?: boolean; requestChanges?: boolean;
-      comment?: boolean; local?: boolean; fix?: boolean; yes?: boolean;
-    }) => {
+    .option("-y, --yes", "Confirm posting a manual verdict or all AI findings")
+    .action(async (prNumber: string | undefined, options: PrReviewOptions) => {
       let num: number | undefined;
       if (prNumber !== undefined) {
         const parsed = parsePositiveSafeInteger(prNumber);
         if (parsed === null) {
-          fail(`Invalid PR number: ${prNumber}`);
+          fail(`Invalid PR number: ${prNumber}`, { code: "invalid_arguments" });
           return;
         }
         num = parsed;
       }
+      if (options.body !== undefined || options.bodyFile !== undefined || options.matchHeadCommit !== undefined) {
+        await postManualReview(num, options);
+        return;
+      }
+      const target = num === undefined ? "the current branch's pull request" : `PR #${num}`;
+      if (dryRun(`generate AI findings for ${target}`)) return;
 
       header("AI Pull Request Review");
       if (getFlags().aiDisabled) {
@@ -184,33 +273,29 @@ export function registerPrReviewCommand(pr: Command): void {
             }
           }
 
-          if (dryRun(`offer to apply ${fixable.length} fix(es)`)) {
-            // dry run announced; skip the apply menu
-          } else {
-            const applyPicks = await multiSelectMenu<number>({
-              message: "Apply which suggested fixes?",
-              options: fixable.map((f, i) => ({
-                value: i,
-                label: `${f.path}:${f.line}`,
-                hint: `${f.severity} · ${f.body.slice(0, 60)}`,
-              })),
-              initialValues: fixable.map((_, i) => i),
-              pageSize: 10,
-            });
-            if (applyPicks === null) {
-              p.log.info(pc.dim("No fixes applied."));
-            } else if (applyPicks.length > 0) {
-              const combinedPatch = applyPicks.map((i) => fixable.at(i)?.suggestedFix ?? "").join("\n");
-              const applySpinner = p.spinner();
-              applySpinner.start(`Applying ${applyPicks.length} fix(es)...`);
-              try {
-                await applyPatch(combinedPatch);
-                applySpinner.stop(pc.green(`Applied ${applyPicks.length} fix(es) to the working tree.`));
-                p.log.info(pc.dim("Review the changes with `git diff`, then `ggh c -a` to commit."));
-              } catch (err) {
-                applySpinner.stop(pc.red("Failed to apply one or more patches."));
-                fail(String(err));
-              }
+          const applyPicks = await multiSelectMenu<number>({
+            message: "Apply which suggested fixes?",
+            options: fixable.map((f, i) => ({
+              value: i,
+              label: `${f.path}:${f.line}`,
+              hint: `${f.severity} · ${f.body.slice(0, 60)}`,
+            })),
+            initialValues: fixable.map((_, i) => i),
+            pageSize: 10,
+          });
+          if (applyPicks === null) {
+            p.log.info(pc.dim("No fixes applied."));
+          } else if (applyPicks.length > 0) {
+            const combinedPatch = applyPicks.map((i) => fixable.at(i)?.suggestedFix ?? "").join("\n");
+            const applySpinner = p.spinner();
+            applySpinner.start(`Applying ${applyPicks.length} fix(es)...`);
+            try {
+              await applyPatch(combinedPatch);
+              applySpinner.stop(pc.green(`Applied ${applyPicks.length} fix(es) to the working tree.`));
+              p.log.info(pc.dim("Review the changes with `git diff`, then `ggh c -a` to commit."));
+            } catch (err) {
+              applySpinner.stop(pc.red("Failed to apply one or more patches."));
+              fail(String(err));
             }
           }
         }
@@ -252,11 +337,11 @@ export function registerPrReviewCommand(pr: Command): void {
         return;
       }
 
-      let event: "COMMENT" | "APPROVE" | "REQUEST_CHANGES" = "COMMENT";
+      let event: ReviewEvent = "COMMENT";
       if (options?.approve) event = "APPROVE";
       else if (options?.requestChanges) event = "REQUEST_CHANGES";
       else if (!options?.comment && !options?.yes) {
-        const chosen = await selectMenu<"COMMENT" | "APPROVE" | "REQUEST_CHANGES">({
+        const chosen = await selectMenu<ReviewEvent>({
           message: "How should this review be submitted?",
           options: [
             { value: "COMMENT", label: "Comment", hint: "leave the findings without a verdict" },
@@ -271,8 +356,6 @@ export function registerPrReviewCommand(pr: Command): void {
         }
         event = chosen;
       }
-
-      if (dryRun(`post ${selected.length} comment(s) on #${num} as ${event}`)) return;
 
       if (!(await confirmOrAbort(`Post ${selected.length} comment(s) on #${num} as ${event.replace("_", " ").toLowerCase()}?`, { assumeYes: options?.yes, cancelText: "Nothing posted." }))) return;
 
