@@ -3,9 +3,9 @@ import { serveMcp, type McpTool } from "../services/mcp.ts";
 import packageJson from "../../package.json";
 import { header, p, pc } from "../utils/ui.ts";
 
-/** Read-only tools over the explicitly supported MCP 2024-11-05 stdio protocol. */
+/** Read-only tools over the MCP stdio protocol. */
 function getTools(): McpTool[] {
-  return [
+  const tools: McpTool[] = [
     {
       name: "ggh_status",
       description: "Get repository, GitHub, and AI provider status in one call",
@@ -56,10 +56,12 @@ function getTools(): McpTool[] {
         let num = args.number as number | undefined;
         if (num === undefined) {
           const active = await getActivePullRequest();
-          if (!active) return { error: "No PR found for current branch" };
+          if (!active) throw new Error("No PR found for current branch.");
           num = active.number;
         }
-        return await viewPullRequest(num);
+        const pr = await viewPullRequest(num);
+        if (!pr) throw new Error(`PR #${num} not found.`);
+        return pr;
       },
     },
     {
@@ -132,7 +134,9 @@ function getTools(): McpTool[] {
       },
       handler: async (args) => {
         const { viewIssue } = await import("../services/github.ts");
-        return await viewIssue(args.number as number);
+        const issue = await viewIssue(args.number as number);
+        if (!issue) throw new Error(`Issue #${args.number} not found.`);
+        return issue;
       },
     },
     {
@@ -220,7 +224,88 @@ function getTools(): McpTool[] {
         return { diff: sanitizeDiffForAI(diff).diff };
       },
     },
+    {
+      name: "ggh_agent_brief",
+      description: "Get session-start checkout identity plus the branch PR's CI, review, linked issues, and stack state",
+      inputSchema: {
+        type: "object",
+        properties: {
+          local: { type: "boolean", description: "Skip remote GitHub reads and return local checkout state only" },
+        },
+      },
+      handler: async (args) => {
+        const { buildAgentBrief, readBriefCheckout } = await import("../services/agent-brief.ts");
+        const checkout = await readBriefCheckout();
+        if (!checkout) throw new Error("Not inside a git repository.");
+        return buildAgentBrief(checkout, { local: args.local === true });
+      },
+    },
+    {
+      name: "ggh_ci_why",
+      description: "Extract bounded CI failure evidence for the branch pull request or a target PR/run",
+      inputSchema: {
+        type: "object",
+        properties: {
+          target: { type: "string", description: "PR number or run ID (omit for current branch's PR)" },
+          run: { type: "boolean", description: "Interpret target as an Actions run ID" },
+          maxBytes: { type: "integer", minimum: 0, maximum: 1_048_576, description: "Per-job evidence byte budget (default 6144)" },
+          maxOutputBytes: { type: "integer", minimum: 1024, maximum: 1_048_576, description: "Total JSON byte cap (default 16384)" },
+          context: { type: "integer", minimum: 0, maximum: 100, description: "Context lines around each match (default 2)" },
+        },
+      },
+      handler: async (args) => {
+        const { collectCiEvidence } = await import("../services/github/ci.ts");
+        const { classifyGitHubError } = await import("../services/github/client.ts");
+        const { capCiEvidenceOutput, CI_EVIDENCE_DEFAULTS } = await import("../services/ci-evidence.ts");
+        const target = typeof args.target === "string" ? args.target.trim() : undefined;
+        if (target && !/^[1-9]\d*$/.test(target)) throw new Error("Use a positive integer PR number or run ID.");
+        if (args.run === true && !target) throw new Error("A run ID is required when run is true.");
+        const maxBytes = typeof args.maxBytes === "number" ? args.maxBytes : CI_EVIDENCE_DEFAULTS.maxBytes;
+        const maxOutputBytes = typeof args.maxOutputBytes === "number" ? args.maxOutputBytes : CI_EVIDENCE_DEFAULTS.maxOutputBytes;
+        const context = typeof args.context === "number" ? args.context : CI_EVIDENCE_DEFAULTS.context;
+        let result;
+        try {
+          result = await collectCiEvidence({ target, run: args.run === true, maxBytes, context });
+        } catch (err) {
+          throw classifyGitHubError(err, "CI evidence");
+        }
+        capCiEvidenceOutput(result, maxOutputBytes);
+        return result;
+      },
+    },
+    {
+      name: "ggh_inbox",
+      description: "Read review requests, your PRs that need a fix, and your PRs ready to merge, tied to local clones",
+      inputSchema: {
+        type: "object",
+        properties: {
+          filter: { type: "string", description: "Filter by owner or owner/repo" },
+          limit: { type: "integer", minimum: 1, maximum: 50, description: "Maximum PRs per section (default 10, max 50)" },
+        },
+      },
+      handler: async (args) => {
+        const { INBOX_SECTIONS, readInbox, validInboxFilter } = await import("../services/inbox.ts");
+        const { readProjectIndex } = await import("../services/projects/index-store.ts");
+        const filter = typeof args.filter === "string" ? args.filter : undefined;
+        if (filter !== undefined && !validInboxFilter(filter)) {
+          throw new Error("Filter by an owner or owner/repo, such as acme or acme/demo.");
+        }
+        const limit = typeof args.limit === "number" ? args.limit : 10;
+        let index: { clones: ReturnType<typeof readProjectIndex>["clones"]; updatedAt: string } = { clones: [], updatedAt: new Date(0).toISOString() };
+        try { index = readProjectIndex(); } catch { /* A broken index costs only local cross-references. */ }
+        const result = await readInbox({ limit, filter, clones: index.clones, indexedAt: index.updatedAt });
+        const failures = INBOX_SECTIONS.flatMap((name) => {
+          const section = result.sections[name];
+          return section.state === "unavailable" ? [section.reason] : [];
+        });
+        if (failures.length === INBOX_SECTIONS.length) {
+          throw new Error(`Could not read the inbox from ${result.host}: ${failures[0]}.`);
+        }
+        return result;
+      },
+    },
   ];
+  return tools.map((tool) => ({ ...tool, annotations: { readOnlyHint: true } }));
 }
 
 export function registerMcpCommand(program: Command): void {

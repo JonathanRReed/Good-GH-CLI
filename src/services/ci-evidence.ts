@@ -59,3 +59,69 @@ export function extractEvidence(log: string, maxBytes: number, context: number):
     truncated: { bytesTotal: Buffer.byteLength(log), bytesShown },
   };
 }
+
+export const CI_EVIDENCE_DEFAULTS = { maxBytes: 6144, maxOutputBytes: 16384, context: 2 } as const;
+
+export interface BoundedCiEvidence {
+  outputTruncated?: { bytesTotal: number; maxBytes: number; evidenceLines: number; annotations: number; jobs: number; failures: number; runs: number; unavailable: number };
+  runs: unknown[];
+  failures: Array<{
+    annotations: unknown[];
+    evidence: EvidenceLine[];
+    truncated: Truncation;
+    annotationsTruncated?: Truncation;
+    jobs?: unknown[];
+  }>;
+  unavailable: unknown[];
+}
+
+/** Bounds serialized CI evidence JSON to `maxBytes` using the same priority order as `ggh ci why --agent`. */
+export function capCiEvidenceOutput<T extends BoundedCiEvidence>(result: T, maxBytes: number, serialize: (value: T) => string = JSON.stringify): void {
+  const bytes = () => Buffer.byteLength(serialize(result));
+  const bytesTotal = bytes();
+  if (bytesTotal <= maxBytes) return;
+  const omitted = { bytesTotal, maxBytes, evidenceLines: 0, annotations: 0, jobs: 0, failures: 0, runs: 0, unavailable: 0 };
+  result.outputTruncated = omitted;
+  while (bytes() > maxBytes) {
+    const withExtraLines = result.failures.findLast((failure) => failure.evidence.length > 1);
+    const withAnnotations = result.failures.findLast((failure) => failure.annotations.length > 0);
+    const withEvidence = result.failures.findLast((failure) => failure.evidence.length > 0);
+    const withJobs = result.failures.findLast((failure) => failure.jobs && failure.jobs.length > 1);
+    if (withExtraLines) {
+      const line = withExtraLines.evidence.pop();
+      if (line) { withExtraLines.truncated.bytesShown -= Buffer.byteLength(line.text); omitted.evidenceLines++; }
+    } else if (withAnnotations) {
+      const annotation = withAnnotations.annotations.pop();
+      if (annotation) {
+        const size = Buffer.byteLength(JSON.stringify(annotation));
+        const shown = withAnnotations.annotations.reduce<number>((total, item) => total + Buffer.byteLength(JSON.stringify(item)), 0);
+        withAnnotations.annotationsTruncated ??= { bytesTotal: shown + size, bytesShown: shown + size };
+        withAnnotations.annotationsTruncated.bytesShown -= size;
+        omitted.annotations++;
+      }
+    } else if (withJobs) {
+      withJobs.jobs?.pop();
+      omitted.jobs++;
+    } else if (result.failures.length > 1) {
+      const failure = result.failures.pop();
+      omitted.failures++;
+      omitted.jobs += failure?.jobs?.length ?? 1;
+      omitted.evidenceLines += failure?.evidence.length ?? 0;
+    } else if (withEvidence) {
+      const line = withEvidence.evidence.pop();
+      if (line) { withEvidence.truncated.bytesShown -= Buffer.byteLength(line.text); omitted.evidenceLines++; }
+    } else if (result.failures.length) {
+      result.failures.pop();
+      omitted.failures++;
+      omitted.jobs++;
+    } else if (result.runs.length) {
+      result.runs.pop();
+      omitted.runs++;
+    } else if (result.unavailable.length) {
+      result.unavailable.pop();
+      omitted.unavailable++;
+    } else {
+      throw new Error("Target identity exceeds maxOutputBytes. Increase the total output budget.");
+    }
+  }
+}

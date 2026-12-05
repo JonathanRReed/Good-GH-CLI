@@ -10,7 +10,8 @@ export interface McpTool {
 }
 
 type RpcId = string | number;
-const PROTOCOL_VERSION = "2024-11-05";
+const SUPPORTED_PROTOCOL_VERSIONS = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"] as const;
+const LATEST_PROTOCOL_VERSION = "2025-11-25";
 const MAX_FRAME_BYTES = 1024 * 1024;
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const MAX_CONCURRENT_CALLS = 4;
@@ -29,6 +30,7 @@ function validArguments(schema: Record<string, unknown>, value: unknown): value 
     const rule = properties[key];
     if (!object(rule)) return false;
     if (rule.type === "string" && typeof field !== "string") return false;
+    if (rule.type === "boolean" && typeof field !== "boolean") return false;
     if (rule.type === "integer" && !Number.isSafeInteger(field)) return false;
     if (rule.type === "number" && (typeof field !== "number" || !Number.isFinite(field))) return false;
     if (typeof rule.minimum === "number" && (typeof field !== "number" || field < rule.minimum)) return false;
@@ -44,6 +46,7 @@ export async function serveMcp(
 ): Promise<void> {
   const toolMap = new Map(tools.map((tool) => [tool.name, tool]));
   const pending = new Map<RpcId, Promise<void>>();
+  const cancelled = new Set<RpcId>();
   let initialized = false;
   let ready = false;
   let writes = Promise.resolve();
@@ -69,6 +72,12 @@ export async function serveMcp(
     if (id === undefined) {
       // Notifications never receive a response and never execute request methods.
       if (method === "notifications/initialized" && initialized) ready = true;
+      if (method === "notifications/cancelled" && object(params)) {
+        const target = params.requestId;
+        if ((typeof target === "string" || (typeof target === "number" && Number.isSafeInteger(target))) && pending.has(target)) {
+          cancelled.add(target);
+        }
+      }
       return;
     }
     if (!(typeof id === "string" || (typeof id === "number" && Number.isSafeInteger(id)))) {
@@ -84,7 +93,10 @@ export async function serveMcp(
         await error(id, -32602, "Initialize requires protocolVersion, capabilities and clientInfo"); return;
       }
       initialized = true;
-      await result(id, { protocolVersion: PROTOCOL_VERSION, capabilities: { tools: {} }, serverInfo: { name: "ggh", version } });
+      const protocolVersion = (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(params.protocolVersion)
+        ? params.protocolVersion
+        : LATEST_PROTOCOL_VERSION;
+      await result(id, { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "ggh", version } });
       return;
     }
     if (!ready) { await error(id, -32600, "Initialize and send notifications/initialized first"); return; }
@@ -104,11 +116,16 @@ export async function serveMcp(
     const task = (async () => {
       try {
         const value = JSON.stringify(await tool.handler(args));
+        if (cancelled.has(id)) return;
         if (Buffer.byteLength(value ?? "null") > MAX_RESPONSE_BYTES) throw new Error("Tool result exceeds 4 MiB; request less data.");
         await result(id, { content: [{ type: "text", text: value ?? "null" }] });
       } catch (err) {
+        if (cancelled.has(id)) return;
         await result(id, { isError: true, content: [{ type: "text", text: (err instanceof Error ? err.message : String(err)).slice(0, 2000) }] });
-      } finally { pending.delete(id); }
+      } finally {
+        pending.delete(id);
+        cancelled.delete(id);
+      }
     })();
     pending.set(id, task);
   }
