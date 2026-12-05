@@ -33,6 +33,7 @@ This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Honor dry-run in the PR checkout menu. PR worktrees use the target repository's exact PR head and preserve existing branches.
 - Reject invalid Actions run IDs before authentication. Read runs with `-R` outside a checkout.
 - Require an explicit push destination when the upstream branch has a different name.
+- Reply to, resolve, or reopen PR review threads. Post manual verdicts pinned to a PR head. Review previews skip AI and GitHub calls.
 
 ## 0.7.0-beta.1 - 2026-12-02
 

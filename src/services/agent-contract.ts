@@ -221,6 +221,91 @@ export const reviewThreadsResultSchema = {
     } },
   },
 };
+const explicitRepoSchema = { type: "string", description: "Explicit -R or GH_REPO target when set." };
+export const reviewThreadReplyResultSchema = {
+  anyOf: [
+    {
+      type: "object",
+      description: "Applied review thread reply.",
+      required: ["action", "threadId", "commentId", "url"],
+      properties: {
+        action: { const: "reply" }, threadId: { type: "string" }, commentId: { type: "string" }, url: { type: "string" },
+      },
+    },
+    {
+      type: "object", additionalProperties: false,
+      description: "Dry-run preview for a review thread reply.",
+      required: ["status", "action", "threadId", "body"],
+      properties: {
+        status: { const: "planned" }, action: { const: "reply" }, threadId: { type: "string" }, body: { type: "string" }, repo: explicitRepoSchema,
+      },
+    },
+  ],
+};
+export const reviewThreadResolutionResultSchema = {
+  anyOf: [
+    {
+      type: "object",
+      description: "Applied review thread resolution change.",
+      required: ["action", "threadId", "isResolved"],
+      properties: {
+        action: { enum: ["resolve", "unresolve"] }, threadId: { type: "string" },
+        isResolved: { type: "boolean", description: "True after resolve, false after unresolve." },
+      },
+    },
+    {
+      type: "object", additionalProperties: false,
+      description: "Dry-run preview for resolving or unresolving a review thread.",
+      required: ["status", "action", "threadId"],
+      properties: {
+        status: { const: "planned" }, action: { enum: ["resolve", "unresolve"] }, threadId: { type: "string" }, repo: explicitRepoSchema,
+      },
+    },
+  ],
+};
+const prReviewEventSchema = { enum: ["APPROVE", "REQUEST_CHANGES", "COMMENT"] };
+const prReviewFindingSchema = {
+  type: "object", additionalProperties: false,
+  required: ["path", "line", "severity", "body"],
+  properties: {
+    path: { type: "string" }, line: { type: "integer", minimum: 1 },
+    severity: { enum: ["blocker", "concern", "nit"] }, body: { type: "string" },
+    suggestedFix: { type: "string" },
+  },
+};
+export const prReviewResultSchema = {
+  anyOf: [
+    {
+      type: "object",
+      description: "Posted manual pull request review verdict.",
+      required: ["number", "event", "headSha", "reviewId", "url"],
+      properties: {
+        number: { type: "integer", minimum: 1 }, event: prReviewEventSchema,
+        headSha: { type: "string" }, reviewId: { type: "integer", minimum: 1 }, url: { type: "string" },
+      },
+    },
+    {
+      type: "object", additionalProperties: false,
+      description: "Dry-run preview for a manual pull request review verdict.",
+      required: ["status", "number", "event", "body"],
+      properties: {
+        status: { const: "planned" }, number: { type: "integer", minimum: 1 }, event: prReviewEventSchema, body: { type: "string" },
+        matchHeadCommit: { type: "string", description: "Lowercase 40-character commit SHA from --match-head-commit when set." },
+        repo: explicitRepoSchema,
+      },
+    },
+    {
+      type: "object",
+      description: "AI review findings emitted in --agent or --json mode without posting. Dry-run AI reviews omit result.",
+      required: ["number", "summary", "findings", "unanchored"],
+      properties: {
+        number: { type: "integer", minimum: 1 }, summary: { type: "string" },
+        findings: { type: "array", items: prReviewFindingSchema, description: "Findings anchored to added diff lines, sorted by severity." },
+        unanchored: { type: "array", items: prReviewFindingSchema, description: "Findings pointing outside added diff lines." },
+      },
+    },
+  ],
+};
 const truncationSchema = { type: "object", additionalProperties: false, required: ["bytesTotal", "bytesShown"], properties: {
   bytesTotal: { type: "integer", minimum: 0 }, bytesShown: { type: "integer", minimum: 0 },
 } };
@@ -378,6 +463,9 @@ export const coreResultSchemas = {
   operationList: { commandPaths: [["operation", "list"]], schema: { type: "array", items: operationResultSchema } },
   operationView: { commandPaths: [["operation", "view"]], schema: operationResultSchema },
   reviewThreads: { commandPaths: [["pr", "threads"]], schema: reviewThreadsResultSchema },
+  reviewThreadReply: { commandPaths: [["pr", "threads", "reply"]], schema: reviewThreadReplyResultSchema },
+  reviewThreadResolution: { commandPaths: [["pr", "threads", "resolve"], ["pr", "threads", "unresolve"]], schema: reviewThreadResolutionResultSchema },
+  prReview: { commandPaths: [["pr", "review"]], schema: prReviewResultSchema },
   clone: { commandPaths: [["clone"]], version: 1, schema: {
     anyOf: [
       { type: "object", required: ["version", "destination", "repo", "mode", "protocol", "fallbackUsed", "alreadyCloned"], properties: {

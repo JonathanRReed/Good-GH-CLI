@@ -30,6 +30,7 @@ export type GitHubErrorKind =
   | "not_authenticated"
   | "not_found"
   | "forbidden"
+  | "precondition_failed"
   | "rate_limit"
   | "network"
   | "unknown";
@@ -147,6 +148,29 @@ export function classifyGitHubError(err: unknown, context = ""): GitHubError {
     "unknown",
     context ? `${context} failed: ${detail}` : `GitHub CLI error: ${detail}`,
   );
+}
+
+/** Recognizes validation responses that confirm a write was rejected. */
+export function classifyGitHubMutationError(err: unknown, context: string, field?: string): GitHubError {
+  const { stdout = "", stderr = "" } = (err ?? {}) as Partial<RunResult>;
+  const httpRejection = /^gh: [^\r\n]*\(HTTP (?:400|422)\)\r?$/m.test(stderr);
+  if (httpRejection || field) {
+    let response: { data?: Record<string, unknown> | null; errors?: unknown; message?: unknown } = {};
+    try { response = JSON.parse(stdout) ?? {}; } catch { /* Keep the status even if the body is unavailable. */ }
+    if (httpRejection) {
+      const errors = Array.isArray(response.errors) ? response.errors.filter((error): error is string => typeof error === "string") : [];
+      const detail = errors.join(" ") || (typeof response.message === "string" ? response.message : readableDetail(stderr));
+      return new GitHubError("precondition_failed", `GitHub rejected the ${context}. ${detail.slice(0, 200)}`);
+    }
+    if (field && (response.data == null || response.data[field] === null)) {
+      const errors = graphqlErrors(stdout);
+      if (errors.length && errors.every(error => error.type === "UNPROCESSABLE" || error.type === "VALIDATION_FAILED")) {
+        const detail = errors.map(error => error.message).join(" ").slice(0, 200);
+        return new GitHubError("precondition_failed", `GitHub rejected the ${context}. ${detail}`);
+      }
+    }
+  }
+  return classifyGitHubError(err, context);
 }
 
 /**

@@ -81,8 +81,11 @@ Every managed command accepts `--agent`. It wraps this payload in `result` and d
 | `ggh pr reopen` | `[prNumber]` | --yes, --agent, --quiet, --no-input, --ai, --no-ai, --json, --dry-run, --repo value | Unspecified |
 | `ggh pr comment` | `[prNumber]` | --body value, --body-file value, --attach value, --agent, --quiet, --no-input, --ai, --no-ai, --json, --dry-run, --repo value | Unspecified |
 | `ggh pr edit` | `[prNumber]` | --title value, --body value, --body-file value, --attach value, --base value, --add-label value, --agent, --quiet, --no-input, --ai, --no-ai, --json, --dry-run, --repo value | Unspecified |
-| `ggh pr review` | `[prNumber]` | --guidance value, --approve, --request-changes, --comment, --local, --fix, --yes, --agent, --quiet, --no-input, --ai, --no-ai, --json, --dry-run, --repo value | Unspecified |
+| `ggh pr review` | `[prNumber]` | --guidance value, --approve, --request-changes, --comment, --body value, --body-file value, --match-head-commit value, --local, --fix, --yes, --agent, --quiet, --no-input, --ai, --no-ai, --json, --dry-run, --repo value | [prReview](#prreview) |
 | `ggh pr threads` | `[number]` | --unresolved, --all, --since value, --max-body value, --agent, --quiet, --no-input, --ai, --no-ai, --json, --dry-run, --repo value | [reviewThreads](#reviewthreads) |
+| `ggh pr threads reply` | `<threadId>` | --yes, --body value, --body-file value, --agent, --quiet, --no-input, --ai, --no-ai, --json, --dry-run, --repo value | [reviewThreadReply](#reviewthreadreply) |
+| `ggh pr threads resolve` | `<threadId>` | --yes, --agent, --quiet, --no-input, --ai, --no-ai, --json, --dry-run, --repo value | [reviewThreadResolution](#reviewthreadresolution) |
+| `ggh pr threads unresolve` | `<threadId>` | --yes, --agent, --quiet, --no-input, --ai, --no-ai, --json, --dry-run, --repo value | [reviewThreadResolution](#reviewthreadresolution) |
 | `ggh review` | `<pr>` | --editor, --pager, --since value, --mark, --agent, --quiet, --no-input, --json, --dry-run | [review](#review) |
 | `ggh issue` | `[issueNumber]` | --state value, --assignee value, --author value, --label value, --search value, --mine, --limit value, --agent, --quiet, --no-input, --ai, --no-ai, --json, --dry-run, --repo value | Unspecified |
 | `ggh issue create` |  | --title value, --body value, --body-file value, --attach value, --label value, --assignee value, --ai, --from-diff, --notes value, --provider value, --agent, --quiet, --no-input, --no-ai, --json, --dry-run, --repo value | Unspecified |
@@ -1838,6 +1841,74 @@ Coverage: Partial field schemas. Optional fields vary by outcome. Other command 
 | `result.pagination.complete` | boolean | yes |  | False when the 200-request cap or a repeated cursor stops pagination. |
 | `result.pagination.threads` | integer | yes |  | Threads fetched before filters. |
 | `result.pagination.comments` | integer | yes |  | Comments fetched before filters. |
+
+## reviewThreadReply
+
+| Field | Type / values | Required in parent | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `result` | varies | no |  |  |
+| `result [anyOf 1]` | object | no |  | Applied review thread reply. |
+| `result [anyOf 1].action` | `"reply"` | yes |  |  |
+| `result [anyOf 1].threadId` | string | yes |  |  |
+| `result [anyOf 1].commentId` | string | yes |  |  |
+| `result [anyOf 1].url` | string | yes |  |  |
+| `result [anyOf 2]` | object | no |  | Dry-run preview for a review thread reply. |
+| `result [anyOf 2].status` | `"planned"` | yes |  |  |
+| `result [anyOf 2].action` | `"reply"` | yes |  |  |
+| `result [anyOf 2].threadId` | string | yes |  |  |
+| `result [anyOf 2].body` | string | yes |  |  |
+| `result [anyOf 2].repo` | string | no |  | Explicit -R or GH_REPO target when set. |
+
+## reviewThreadResolution
+
+| Field | Type / values | Required in parent | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `result` | varies | no |  |  |
+| `result [anyOf 1]` | object | no |  | Applied review thread resolution change. |
+| `result [anyOf 1].action` | `["resolve","unresolve"]` | yes |  |  |
+| `result [anyOf 1].threadId` | string | yes |  |  |
+| `result [anyOf 1].isResolved` | boolean | yes |  | True after resolve, false after unresolve. |
+| `result [anyOf 2]` | object | no |  | Dry-run preview for resolving or unresolving a review thread. |
+| `result [anyOf 2].status` | `"planned"` | yes |  |  |
+| `result [anyOf 2].action` | `["resolve","unresolve"]` | yes |  |  |
+| `result [anyOf 2].threadId` | string | yes |  |  |
+| `result [anyOf 2].repo` | string | no |  | Explicit -R or GH_REPO target when set. |
+
+## prReview
+
+| Field | Type / values | Required in parent | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `result` | varies | no |  |  |
+| `result [anyOf 1]` | object | no |  | Posted manual pull request review verdict. |
+| `result [anyOf 1].number` | integer | yes |  |  |
+| `result [anyOf 1].event` | `["APPROVE","REQUEST_CHANGES","COMMENT"]` | yes |  |  |
+| `result [anyOf 1].headSha` | string | yes |  |  |
+| `result [anyOf 1].reviewId` | integer | yes |  |  |
+| `result [anyOf 1].url` | string | yes |  |  |
+| `result [anyOf 2]` | object | no |  | Dry-run preview for a manual pull request review verdict. |
+| `result [anyOf 2].status` | `"planned"` | yes |  |  |
+| `result [anyOf 2].number` | integer | yes |  |  |
+| `result [anyOf 2].event` | `["APPROVE","REQUEST_CHANGES","COMMENT"]` | yes |  |  |
+| `result [anyOf 2].body` | string | yes |  |  |
+| `result [anyOf 2].matchHeadCommit` | string | no |  | Lowercase 40-character commit SHA from --match-head-commit when set. |
+| `result [anyOf 2].repo` | string | no |  | Explicit -R or GH_REPO target when set. |
+| `result [anyOf 3]` | object | no |  | AI review findings emitted in --agent or --json mode without posting. Dry-run AI reviews omit result. |
+| `result [anyOf 3].number` | integer | yes |  |  |
+| `result [anyOf 3].summary` | string | yes |  |  |
+| `result [anyOf 3].findings` | array | yes |  | Findings anchored to added diff lines, sorted by severity. |
+| `result [anyOf 3].findings[]` | object | no |  |  |
+| `result [anyOf 3].findings[].path` | string | yes |  |  |
+| `result [anyOf 3].findings[].line` | integer | yes |  |  |
+| `result [anyOf 3].findings[].severity` | `["blocker","concern","nit"]` | yes |  |  |
+| `result [anyOf 3].findings[].body` | string | yes |  |  |
+| `result [anyOf 3].findings[].suggestedFix` | string | no |  |  |
+| `result [anyOf 3].unanchored` | array | yes |  | Findings pointing outside added diff lines. |
+| `result [anyOf 3].unanchored[]` | object | no |  |  |
+| `result [anyOf 3].unanchored[].path` | string | yes |  |  |
+| `result [anyOf 3].unanchored[].line` | integer | yes |  |  |
+| `result [anyOf 3].unanchored[].severity` | `["blocker","concern","nit"]` | yes |  |  |
+| `result [anyOf 3].unanchored[].body` | string | yes |  |  |
+| `result [anyOf 3].unanchored[].suggestedFix` | string | no |  |  |
 
 ## clone
 

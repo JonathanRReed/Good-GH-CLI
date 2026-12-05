@@ -97,7 +97,7 @@ export function failFromGitHub(err: unknown): void {
 export function gitHubErrorCode(err: GitHubError): AgentErrorCode | undefined {
   const codes: Partial<Record<GitHubError["kind"], AgentErrorCode>> = {
     not_authenticated: "authentication_required", not_installed: "provider_unavailable",
-    not_found: "not_found", forbidden: "forbidden", rate_limit: "rate_limited", network: "network",
+    not_found: "not_found", forbidden: "forbidden", precondition_failed: "precondition_failed", rate_limit: "rate_limited", network: "network",
   };
   return codes[err.kind];
 }

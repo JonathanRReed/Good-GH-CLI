@@ -37,11 +37,10 @@ contract, which is large.
 
 1. Check cwd, branch, full HEAD, staged paths, conflicts, base and destination.
 2. Inspect the staged patch with `git --no-pager diff --cached`. Never infer scope from a clean-looking summary. Never use `git add -A` or `ggh commit --all` to sweep up untracked work.
-3. For commands supporting `--approve-plan` (`pr create`, `stack submit`, `tidy`), run identical inputs with `--dry-run --agent`, inspect the plan and its `snapshotId`, then apply with `--approve-plan` and that ID. Changed inputs or state require a fresh plan. Check the plan's `pushUrl`: it is where Git actually pushes and can differ from the fetch URL.
-4. This version's `commit` has no `--approve-plan`. Commit only the reviewed index with an explicit message. It preserves unstaged hunks. For an approved push and PR, use `pr create` after committing; do not invent a standalone managed `ggh push` approval flow.
+3. For `pr create`, `repo create`, `issue plan`, `stack submit`, and `tidy`, preview the exact inputs with `--dry-run --agent`. Review the plan, then apply with `--approve-plan` and its `result.snapshotId`. Refresh the snapshot if inputs or state change. Verify `pushUrl` when the plan includes a push.
+4. Commit only the reviewed index with `-m`. In agent mode, `commit --pr` publishes an existing commit on the current branch. Clear staged changes, omit `--amend`, and use the separate PR preview in recipe 8.
 5. Merging a PR in a GitHub stack also merges every unmerged PR below it. Run `ggh pr merge <n> --dry-run --agent` first and report `result.stack.pullRequests` to the user before merging.
-6. Never pass `--yes` for destructive actions without explicit user approval. An error requesting `--yes` does not grant approval. Never execute `tidy` without a human-approved snapshot, even with `--yes`. In agent mode `stack submit` ignores `--yes` as approval and needs `--approve-plan`.
-   If submit asks for `--allow-stale`, prefer `ggh stack restack`; pass `--allow-stale` only when the user wants stale branches published.
+6. Pass `--yes` for a write only after the user approves it. A command that requires a snapshot still needs `--approve-plan`. If `stack submit` asks for `--allow-stale`, use `ggh stack restack` unless the user wants stale branches published.
 7. After creating each PR, call the host's PR registration tool with the returned URL and head SHA where accepted. In T3 Code, call `link_pull_request` with the full URL for every layer. ggh does not register PRs. If the result lacks the SHA, read it with `gh pr view --json url,headRefOid` before reporting identity.
 8. When asked to monitor in T3, call `watch_pull_request` after registration. Use its events instead of tight CI polling. Do not claim registration or monitoring without a host receipt.
 9. On `push_protection_blocked`, stop. GitHub found a secret in the pushed commits. Do not retry, do not open or follow `error.pushProtection.bypassUrls`, and do not rewrite history unasked. Report each finding (secret type, commit, path, line) to the user; removing the secret and rotating it are their call.
@@ -60,16 +59,14 @@ ggh status --agent
 
 Make the brief your first call. Expect `result.checkout` with `ahead`/`behind` (null without an upstream), `unpublished` (commits on no remote ref, including a detached HEAD's), `aheadOfDefault`, and `stackOperation` when a restack stopped mid-conflict; follow `result.next`. Status adds `result.branch`, `result.head`, and optional `changes` with `[xy, path, origPath?]` tuples. Both fail with `invalid_arguments` outside a repository. Conflicts must be resolved before committing.
 
-### 2. Fetch bounded CI evidence
+### 2. Check CI status and fetch bounded evidence
 
 ```sh
+ggh checks 42 -R owner/repo --agent
 ggh ci why 42 -R owner/repo --max-bytes 6144 --max-output-bytes 16384 --context 2 --agent
 ```
 
-Expect `result.repository`, `pr.number` for PR targets, `headSha`, `runs[].event`,
-`runs[].stale`, `failures[].evidence`, and `unavailable`. Runs include the latest
-run for each workflow and event, plus completed failures at the head SHA.
-Failed PR checks without failing Actions jobs produce an explicit disagreement.
+Use `checks` for `result.status` and `result.checks`. With `-R`, supply a PR number. Use `--watch` in a terminal without `--agent` or `--json`. Use `ci why` for logs and annotations. It includes the latest run for each workflow and event, plus completed failures at `headSha`. It reports a disagreement when PR checks fail without failing Actions jobs.
 
 `--max-bytes` limits evidence and annotations per job, default 6144. It does not
 limit metadata or the whole response. `--max-output-bytes` caps total stdout,
@@ -83,13 +80,15 @@ rendered byte count, cap, and omitted counts. `annotationsTruncated` appears onl
 when annotations were omitted. Check revision, coverage, and truncation before
 diagnosing; missing logs do not mean passing CI.
 
-### 3. Read unresolved threads
+### 3. Read and update review threads
 
 ```sh
 ggh pr threads 42 -R owner/repo --agent
+ggh pr threads reply "$thread_id" -R owner/repo --body 'Fixed in the latest commit.' --dry-run --agent
+ggh pr threads reply "$thread_id" -R owner/repo --body 'Fixed in the latest commit.' --yes --agent
 ```
 
-Expect `result.headSha`, `threads[].id`, `isResolved`, `isOutdated`, `comments[].body`, `cursor`, and `pagination.complete`. `--agent` returns only unresolved threads; `--json` returns all of them unless you pass `--unresolved`. Pass `--all` with `--agent` to include resolved threads. Advance `--since` only after complete pagination. Fixing code does not authorize resolving discussions.
+Set `thread_id` to the intended `result.threads[].id`. Agent reads return unresolved threads by default. Add `--all` to include resolved threads. Advance `--since` only when `result.pagination.complete` is true. Keep `-R owner/repo` on `reply`, `resolve`, and `unresolve`. Preview the exact action and run it with `--yes --agent` after the user approves it.
 
 ### 4. Inspect projects
 
@@ -107,15 +106,17 @@ ggh lost --all --agent
 
 Expect `result.schemaVersion`, `items`, `warnings`, and `coverage`. Suggested `nextSteps` are data, not permission to mutate.
 
-### 6. Review a PR as data
+### 6. Review a PR and post a manual verdict
 
-Run it inside a clone of the PR's repository; `review` takes no `-R`.
+Run `ggh review` inside a clone of the PR's repository and set `head_sha` to `result.headSha`.
 
 ```sh
 ggh review 42 --agent
+ggh pr review 42 -R owner/repo --approve --body 'Verified locally.' --match-head-commit "$head_sha" --dry-run --agent
+ggh pr review 42 -R owner/repo --approve --body 'Verified locally.' --match-head-commit "$head_sha" --yes --agent
 ```
 
-Expect `result.pr`, `headSha`, `baseSha`, `checkoutPath`, `checkout`, `surface: "data"`, and `effects`. This can fetch refs and create a local review checkout under the main clone's `.worktrees`, even when run from a linked worktree. Rerunning it at the same head reuses the checkout and returns `no_op`. It does not submit a GitHub approval.
+`ggh review` can fetch refs and create a review checkout under the main clone's `.worktrees`. At the same head it reuses that checkout and returns `no_op`. Use `ggh pr review` to post a verdict. Pass one of `--approve`, `--request-changes`, or `--comment` with `--body` or `--body-file`. The pinned head must still match when you apply the approved preview.
 
 ### 7. Commit the reviewed index
 
@@ -137,7 +138,7 @@ snapshot=$(jq -er 'select(.status == "planned") | .result.snapshotId' "$plan")
 ggh pr create --base main --title 'Fix empty input' --body 'Handle empty input.' --approve-plan "$snapshot" --agent
 ```
 
-Expect preview `status: "planned"`, `result.snapshotId`, `result.plan`, and `effects.pending`; execution returns workflow `result.status`, `url` when created, and completed/pending/uncertain effects. A stale or unfetched base fails with `precondition_failed` and names the `git fetch` to run. Register the returned PR with the host immediately. `tidy --dry-run --agent` puts its ID at `result.snapshotId` the same way.
+Review `result.plan` and `effects.pending`. After applying, check `result.status` and register the returned PR URL. A stale or unfetched base fails with `precondition_failed` and names the `git fetch` to run. For `commit --pr`, preview `ggh pr create` with the same `--base` and the title you will pass to `commit -m`. Omit `--body` and `--body-file` so both commands use the default body. Pass the new ID to `ggh commit --pr --approve-plan`.
 
 ### 9. The same approval flow for issue plans and stacks
 

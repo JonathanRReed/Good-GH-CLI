@@ -1,5 +1,5 @@
 import { responseValidators } from "./response.ts";
-import { classifyGitHubError, gh, ghApi, GitHubError, parseRepoFlag } from "./client.ts";
+import { classifyGitHubError, classifyGitHubMutationError, gh, ghApi, GitHubError, parseRepoFlag } from "./client.ts";
 
 export interface ReviewThreadComment {
   id: string;
@@ -72,6 +72,89 @@ fragment Comments on PullRequestReviewCommentConnection {
 
 const { object, string, boolean, nullableNumber } = responseValidators({ label: "review thread", source: " from GitHub", object: "response" });
 
+export type ReviewThreadAction = "reply" | "resolve" | "unresolve";
+
+const THREAD_MUTATIONS = {
+  reply: { name: "addPullRequestReviewThreadReply", permission: "viewerCanReply", input: "AddPullRequestReviewThreadReplyInput", selection: "comment { id url }" },
+  resolve: { name: "resolveReviewThread", permission: "viewerCanResolve", input: "ResolveReviewThreadInput", selection: "thread { id isResolved }" },
+  unresolve: { name: "unresolveReviewThread", permission: "viewerCanUnresolve", input: "UnresolveReviewThreadInput", selection: "thread { id isResolved }" },
+} as const;
+
+const PERMISSIONS_QUERY = `query($threadId: ID!) { node(id: $threadId) { ... on PullRequestReviewThread {
+  id repository { nameWithOwner } isResolved viewerCanReply viewerCanResolve viewerCanUnresolve
+} } }`;
+
+export function isReviewThreadId(id: string): boolean {
+  if (/^PRRT_[\w-]+$/.test(id)) return true;
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(id)) return false;
+  return /^\d+:PullRequestReviewThread\d+$/.test(Buffer.from(id, "base64").toString("utf8"));
+}
+
+async function reviewThreadRepository() {
+  const explicit = parseRepoFlag();
+  if (explicit) return explicit;
+  const { stdout } = await gh(["repo", "view", "--json", "nameWithOwner,url"]);
+  const value = object(JSON.parse(stdout));
+  const repo = parseRepoFlag(`${new URL(string(value.url)).host}/${string(value.nameWithOwner)}`);
+  if (!repo) throw new GitHubError("not_found", "No GitHub repository found.");
+  return repo;
+}
+
+function reviewThreadGraphQLData(stdout: string, mutation?: string): Record<string, unknown> {
+  const response = object(JSON.parse(stdout));
+  if (response.errors !== undefined) {
+    if (!Array.isArray(response.errors)) throw new Error("Invalid GraphQL errors from GitHub.");
+    if (response.errors.length) {
+      throw mutation ? classifyGitHubMutationError({ stdout }, "review thread mutation", mutation) : classifyGitHubError({ stdout }, "review thread");
+    }
+  }
+  return object(response.data);
+}
+
+export async function requireReviewThreadPermission(threadId: string, action: ReviewThreadAction) {
+  const target = await reviewThreadRepository();
+  const { stdout } = await ghApi(["graphql", "-f", `query=${PERMISSIONS_QUERY}`, "-f", `threadId=${threadId}`, "--hostname", target.host]);
+  const data = reviewThreadGraphQLData(stdout);
+  const node = data.node === null ? null : object(data.node);
+  if (!node?.id || string(object(node.repository).nameWithOwner).toLowerCase() !== target.nameWithOwner.toLowerCase()) {
+    throw new GitHubError("not_found", `Review thread ${threadId} was not found in ${target.nameWithOwner}.`);
+  }
+  if (!boolean(node[THREAD_MUTATIONS[action].permission])) {
+    if (action !== "reply") {
+      const resolved = boolean(node.isResolved);
+      if (resolved === (action === "resolve") && boolean(node[resolved ? "viewerCanUnresolve" : "viewerCanResolve"])) {
+        throw new GitHubError("precondition_failed", `Review thread ${threadId} is already ${resolved ? "resolved" : "unresolved"}.`);
+      }
+    }
+    throw new GitHubError("forbidden", `GitHub does not allow you to ${action} review thread ${threadId}.`);
+  }
+  return { host: target.host, id: string(node.id) };
+}
+
+export async function mutateReviewThread(
+  action: ReviewThreadAction, threadId: string, body: string | undefined, target: { host: string; id: string },
+) {
+  const { name, input, selection } = THREAD_MUTATIONS[action];
+  const query = `mutation($input: ${input}!) { ${name}(input: $input) { ${selection} } }`;
+  const variables = { input: action === "reply" ? { pullRequestReviewThreadId: threadId, body } : { threadId } };
+  const response = await ghApi(["graphql", "--hostname", target.host, "--input", "-"], { input: JSON.stringify({ query, variables }), reject: false });
+  if (response.exitCode !== 0) throw classifyGitHubMutationError(response, "review thread mutation", name);
+  const result = object(reviewThreadGraphQLData(response.stdout, name)[name]);
+  if (action === "reply") {
+    const reply = object(result.comment);
+    const commentId = string(reply.id);
+    const url = string(reply.url);
+    if (!commentId || !url) throw new Error("GitHub did not confirm the review thread reply.");
+    return { commentId, url };
+  }
+  const thread = object(result.thread);
+  const isResolved = boolean(thread.isResolved);
+  if (string(thread.id) !== target.id || isResolved !== (action === "resolve")) {
+    throw new Error("GitHub returned a different review thread or resolution state.");
+  }
+  return { isResolved };
+}
+
 /** The cursor is an ISO timestamp, so it can be passed directly to --since. */
 export function reviewThreadsSince(value: string): number {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) || !Number.isFinite(Date.parse(value))) {
@@ -123,14 +206,7 @@ export async function getReviewThreads(number?: number, options: ReviewThreadsOp
   if (!Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > MAX_REVIEW_THREAD_PAGES) throw new Error("Invalid review thread page budget.");
 
   try {
-    let repo = parseRepoFlag();
-    if (!repo) {
-      const { stdout } = await gh(["repo", "view", "--json", "nameWithOwner,url"]);
-      const value = object(JSON.parse(stdout));
-      repo = parseRepoFlag(`${new URL(string(value.url)).host}/${string(value.nameWithOwner)}`);
-    }
-    if (!repo) throw new GitHubError("not_found", "No GitHub repository found.");
-    const target = repo;
+    const target = await reviewThreadRepository();
     if (number === undefined) {
       const { stdout } = await gh(["pr", "view", "--json", "number"]);
       const value = object(JSON.parse(stdout));

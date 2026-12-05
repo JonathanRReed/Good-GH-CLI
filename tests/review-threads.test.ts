@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fixtureRoot, runFixture, type FixtureResponse } from "./cli-fixture.ts";
 import type { ReviewThreadComment, ReviewThreadsOptions } from "../src/services/github/review-threads.ts";
 
@@ -246,6 +247,11 @@ describe("review threads", () => {
     expect(value.supportedCommandPaths).toContainEqual(["pr", "threads"]);
     expect(value.inputs).toContainEqual(expect.objectContaining({ path: ["pr", "threads"], options: expect.arrayContaining([expect.objectContaining({ long: "--since", takesValue: true }), expect.objectContaining({ long: "--all" })]) }));
     expect(value.coreResultSchemas.reviewThreads).toMatchObject({ commandPaths: [["pr", "threads"]], schema: { properties: { schemaVersion: { const: 1 }, pagination: { required: ["complete", "threads", "comments"] } } } });
+    const scoped = await runFixture(["agent", "schema", "pr", "threads", "--agent"], { root });
+    const inputs = JSON.parse(scoped.stdout).result?.inputs ?? JSON.parse(scoped.stdout).inputs;
+    for (const action of ["reply", "resolve", "unresolve"]) {
+      expect(inputs).toContainEqual(expect.objectContaining({ path: ["pr", "threads", action], arguments: [{ name: "threadId", required: true, variadic: false }] }));
+    }
   });
 
   test("exposes a read-only MCP tool with the same paginated data", async () => {
@@ -281,4 +287,126 @@ test("human threads strip terminal controls while JSON bodies and logins stay ra
   expect(human.stdout).not.toContain("\x1b"); expect(human.stdout).not.toContain("\r"); expect(human.stdout).toContain("reviewbody");
   const raw = await cli(["42", "--json"], replies);
   expect(JSON.parse(raw.stdout).threads[0].comments[0]).toMatchObject({ body: malicious, author: { login: malicious } });
+});
+
+describe("review thread mutations", () => {
+  const threadId = "PRRT_kwDOFixture";
+  const replyUrl = "https://github.com/fixture/repo/pull/42#discussion_r123";
+  const permissions = (allowed = true, repo = "fixture/repo", isResolved = false): FixtureResponse => ({
+    prefix: ["api", "graphql", "-f"],
+    stdout: JSON.stringify({ data: { node: { id: threadId, repository: { nameWithOwner: repo },
+      isResolved, viewerCanReply: allowed, viewerCanResolve: allowed && !isResolved, viewerCanUnresolve: allowed && isResolved } } }),
+  });
+  const mutation = (output: unknown): FixtureResponse => ({
+    prefix: ["api", "graphql", "--hostname", "github.com", "--input", "-"], stdout: JSON.stringify(output),
+  });
+
+  test("previews each mutation without calling GitHub or requiring --yes", async () => {
+    for (const [action, args] of [["reply", ["--body", body]], ["resolve", []], ["unresolve", []]] as const) {
+      const result = await cli([action, threadId, ...args, "--dry-run", "--agent"], []);
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.calls).toEqual([]);
+      expect(JSON.parse(result.stdout)).toMatchObject({ status: "planned", result: { action, threadId, ...(action === "reply" ? { body } : {}) } });
+    }
+  });
+
+  test("validates thread IDs and requires --yes before contacting GitHub", async () => {
+    const invalid = await cli(["resolve", "PRRC_kwDOFixture", "--yes", "--agent"], []);
+    expect(invalid.exitCode).toBe(1);
+    expect(invalid.calls).toEqual([]);
+    expect(JSON.parse(invalid.stdout)).toMatchObject({ error: { code: "invalid_arguments" } });
+    const unconfirmed = await cli(["resolve", threadId, "--agent"], []);
+    expect(unconfirmed.exitCode).toBe(1);
+    expect(unconfirmed.calls).toEqual([]);
+    expect(JSON.parse(unconfirmed.stdout)).toMatchObject({ status: "needs_input", error: { code: "confirmation_required" } });
+  });
+
+  test("replies with the exact file contents as GraphQL variables", async () => {
+    const path = join(root, "reply.md");
+    writeFileSync(path, body);
+    const result = await cli(["reply", threadId, "--body-file", path, "--yes", "--agent"], [
+      permissions(), mutation({ data: { addPullRequestReviewThreadReply: { comment: { id: "PRRC_reply", url: replyUrl } } } }),
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.calls).toHaveLength(2);
+    expect(result.inputs.map(input => JSON.parse(input.text))).toEqual([{
+      query: "mutation($input: AddPullRequestReviewThreadReplyInput!) { addPullRequestReviewThreadReply(input: $input) { comment { id url } } }",
+      variables: { input: { pullRequestReviewThreadId: threadId, body } },
+    }]);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      command: ["pr", "threads", "reply"], result: { action: "reply", threadId, commentId: "PRRC_reply", url: replyUrl },
+      effects: { completed: [`review_thread_replied:${threadId}`], uncertain: [] },
+    });
+  });
+
+  test("resolves and unresolves using the thread node ID", async () => {
+    for (const [action, operation, input, isResolved] of [
+      ["resolve", "resolveReviewThread", "ResolveReviewThreadInput", true],
+      ["unresolve", "unresolveReviewThread", "UnresolveReviewThreadInput", false],
+    ] as const) {
+      const result = await cli([action, threadId, "--yes", "--agent"], [
+        permissions(true, "fixture/repo", !isResolved), mutation({ data: { [operation]: { thread: { id: threadId, isResolved } } } }),
+      ]);
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.calls).toHaveLength(2);
+      expect(result.inputs.map(input => JSON.parse(input.text))).toEqual([{
+        query: `mutation($input: ${input}!) { ${operation}(input: $input) { thread { id isResolved } } }`,
+        variables: { input: { threadId } },
+      }]);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        result: { action, threadId, isResolved }, effects: { completed: [`review_thread_${action}d:${threadId}`], uncertain: [] },
+      });
+    }
+  });
+
+  test.each([["resolve", true], ["unresolve", false]] as const)("reports that the thread already matches %s", async (action, isResolved) => {
+    const result = await cli([action, threadId, "--yes", "--agent"], [permissions(true, "fixture/repo", isResolved)]);
+    expect(result.exitCode).toBe(1);
+    expect(result.calls).toHaveLength(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      error: { code: "precondition_failed", message: expect.stringContaining(isResolved ? "already resolved" : "already unresolved") },
+      effects: { completed: [], uncertain: [] },
+    });
+  });
+
+  test.each([["UNPROCESSABLE", 1], ["VALIDATION_FAILED", 0]] as const)("reports a rejected mutation with %s", async (type, exitCode) => {
+    const detail = "The review thread cannot be changed";
+    const result = await cli(["resolve", threadId, "--yes", "--agent"], [permissions(), {
+      ...mutation({ data: { resolveReviewThread: null }, errors: [{ type, message: detail }] }), exitCode,
+    }]);
+    expect(result.exitCode).toBe(1);
+    expect(result.calls).toHaveLength(2);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      error: { code: "precondition_failed", message: expect.stringContaining(detail) }, effects: { completed: [], uncertain: [] },
+    });
+  });
+
+  test("reports permission denials before and after sending a mutation", async () => {
+    const denied = await cli(["resolve", threadId, "--yes", "--agent"], [permissions(false)]);
+    expect(denied.calls).toHaveLength(1);
+    expect(JSON.parse(denied.stdout)).toMatchObject({ error: { code: "forbidden" }, effects: { completed: [], uncertain: [] } });
+    for (const [type, code] of [["FORBIDDEN", "forbidden"], ["NOT_FOUND", "not_found"]]) {
+      const result = await cli(["resolve", threadId, "--yes", "--agent"], [permissions(), {
+        ...mutation({ errors: [{ type, message: "Cannot perform this action" }] }), exitCode: 1,
+      }]);
+      expect(result.exitCode).toBe(1);
+      expect(result.calls).toHaveLength(2);
+      expect(JSON.parse(result.stdout)).toMatchObject({ error: { code }, effects: { completed: [], uncertain: [] } });
+    }
+  });
+
+  test("refuses a thread from a repository other than -R", async () => {
+    const result = await cli(["resolve", threadId, "--yes", "--agent"], [permissions(true, "fixture/other")]);
+    expect(result.exitCode).toBe(1);
+    expect(result.calls).toHaveLength(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({ error: { code: "not_found" }, effects: { completed: [], uncertain: [] } });
+  });
+
+  test("reports an unconfirmed mutation as uncertain", async () => {
+    const result = await cli(["resolve", threadId, "--yes", "--agent"], [permissions(), mutation({ data: { resolveReviewThread: null } })]);
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      error: { code: "outcome_uncertain" }, effects: { completed: [], uncertain: [`review_thread_resolved:${threadId}`] },
+    });
+  });
 });
