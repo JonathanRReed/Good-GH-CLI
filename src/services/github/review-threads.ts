@@ -1,5 +1,5 @@
 import { responseValidators } from "./response.ts";
-import { classifyGitHubError, gh, ghApi, GitHubError, parseRepoFlag } from "./client.ts";
+import { classifyGitHubError, classifyGitHubMutationError, gh, ghApi, GitHubError, parseRepoFlag } from "./client.ts";
 
 export interface ReviewThreadComment {
   id: string;
@@ -81,7 +81,7 @@ const THREAD_MUTATIONS = {
 } as const;
 
 const PERMISSIONS_QUERY = `query($threadId: ID!) { node(id: $threadId) { ... on PullRequestReviewThread {
-  id repository { nameWithOwner } viewerCanReply viewerCanResolve viewerCanUnresolve
+  id repository { nameWithOwner } isResolved viewerCanReply viewerCanResolve viewerCanUnresolve
 } } }`;
 
 export function isReviewThreadId(id: string): boolean {
@@ -100,11 +100,13 @@ async function reviewThreadRepository() {
   return repo;
 }
 
-function reviewThreadGraphQLData(stdout: string): Record<string, unknown> {
+function reviewThreadGraphQLData(stdout: string, mutation?: string): Record<string, unknown> {
   const response = object(JSON.parse(stdout));
   if (response.errors !== undefined) {
     if (!Array.isArray(response.errors)) throw new Error("Invalid GraphQL errors from GitHub.");
-    if (response.errors.length) throw classifyGitHubError({ stdout }, "review thread");
+    if (response.errors.length) {
+      throw mutation ? classifyGitHubMutationError({ stdout }, "review thread mutation", mutation) : classifyGitHubError({ stdout }, "review thread");
+    }
   }
   return object(response.data);
 }
@@ -118,6 +120,12 @@ export async function requireReviewThreadPermission(threadId: string, action: Re
     throw new GitHubError("not_found", `Review thread ${threadId} was not found in ${target.nameWithOwner}.`);
   }
   if (!boolean(node[THREAD_MUTATIONS[action].permission])) {
+    if (action !== "reply") {
+      const resolved = boolean(node.isResolved);
+      if (resolved === (action === "resolve") && boolean(node[resolved ? "viewerCanUnresolve" : "viewerCanResolve"])) {
+        throw new GitHubError("precondition_failed", `Review thread ${threadId} is already ${resolved ? "resolved" : "unresolved"}.`);
+      }
+    }
     throw new GitHubError("forbidden", `GitHub does not allow you to ${action} review thread ${threadId}.`);
   }
   return { host: target.host, id: string(node.id) };
@@ -129,8 +137,9 @@ export async function mutateReviewThread(
   const { name, input, selection } = THREAD_MUTATIONS[action];
   const query = `mutation($input: ${input}!) { ${name}(input: $input) { ${selection} } }`;
   const variables = { input: action === "reply" ? { pullRequestReviewThreadId: threadId, body } : { threadId } };
-  const { stdout } = await ghApi(["graphql", "--hostname", target.host, "--input", "-"], { input: JSON.stringify({ query, variables }) });
-  const result = object(reviewThreadGraphQLData(stdout)[name]);
+  const response = await ghApi(["graphql", "--hostname", target.host, "--input", "-"], { input: JSON.stringify({ query, variables }), reject: false });
+  if (response.exitCode !== 0) throw classifyGitHubMutationError(response, "review thread mutation", name);
+  const result = object(reviewThreadGraphQLData(response.stdout, name)[name]);
   if (action === "reply") {
     const reply = object(result.comment);
     const commentId = string(reply.id);

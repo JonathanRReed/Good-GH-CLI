@@ -33,6 +33,14 @@ describe("pr review", () => {
     expect(JSON.parse(result.stdout).status).toBe("planned");
   });
 
+  test("refuses an AI review preview when AI is disabled", async () => {
+    const result = await review(["--no-ai", "--dry-run", "--agent"], [view, diff]);
+    expect(result.exitCode).toBe(1);
+    expect(result.calls).toEqual([]);
+    expect(result.providerCalls).toEqual([]);
+    expect(JSON.parse(result.stdout)).toMatchObject({ status: "failed", error: { code: "invalid_arguments" } });
+  });
+
   test("keeps the AI review path when a verdict flag is used without a body", async () => {
     const result = await review(["--approve", "--local", "--agent"], [view, diff]);
     expect(result.calls).toHaveLength(2);
@@ -65,6 +73,29 @@ describe("pr review", () => {
     expect(result.calls).toHaveLength(1);
     expect(result.providerCalls).toEqual([]);
     expect(JSON.parse(result.stdout)).toMatchObject({ error: { code: "precondition_failed" }, effects: { completed: [], uncertain: [] } });
+  });
+
+  test.each([400, 422])("reports HTTP %i rejection without uncertain effects", async (status) => {
+    const detail = "Review cannot approve your own pull request";
+    const result = await review(["--approve", "--body", body, "--yes", "--agent"], [view, {
+      ...post("APPROVED"), exitCode: 1,
+      stdout: JSON.stringify({ message: "Validation Failed", errors: [detail] }),
+      stderr: `gh: Validation Failed (HTTP ${status})\n`,
+    }]);
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      error: { code: "precondition_failed", message: expect.stringContaining(detail) }, effects: { completed: [], uncertain: [] },
+    });
+  });
+
+  test("reports a server failure after sending a verdict as uncertain", async () => {
+    const result = await review(["--approve", "--body", body, "--yes", "--agent"], [view, {
+      ...post("APPROVED"), exitCode: 1, stdout: "", stderr: "gh: Internal Server Error (HTTP 500)\n",
+    }]);
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      error: { code: "outcome_uncertain" }, effects: { completed: [], uncertain: ["pr_review_posted:42"] },
+    });
   });
 
   test("previews a manual verdict and requires authorization for the live action", async () => {

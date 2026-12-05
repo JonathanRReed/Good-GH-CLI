@@ -9,7 +9,7 @@ import {
   viewPullRequest,
   type ReviewComment,
 } from "../services/github.ts";
-import { classifyGitHubError, ghApi, parseRepoFlag } from "../services/github/client.ts";
+import { classifyGitHubError, classifyGitHubMutationError, ghApi, parseRepoFlag } from "../services/github/client.ts";
 import { responseValidators } from "../services/github/response.ts";
 import {
   generateReviewWithFallback,
@@ -144,7 +144,7 @@ async function postManualReview(number: number | undefined, options: PrReviewOpt
     recordCompletedEffect(effect);
     if (!jsonOut({ number, event, headSha, reviewId, url })) p.log.success(`Posted ${event} on PR #${number}: ${url}`);
   } catch (error) {
-    const failure = classifyGitHubError(error, "pull request review");
+    const failure = posting ? classifyGitHubMutationError(error, "pull request review") : classifyGitHubError(error, "pull request review");
     if (posting && (failure.kind === "unknown" || failure.kind === "network")) {
       recordUncertainEffect(effect);
       fail(`${failure.message} Check the PR before retrying.`, { code: "outcome_uncertain" });
@@ -182,15 +182,16 @@ export function registerPrReviewCommand(pr: Command): void {
         await postManualReview(num, options);
         return;
       }
+      if (getFlags().aiDisabled) {
+        const message = "AI is disabled. Pass --ai or supply a manual review body.";
+        if (getFlags().dryRun) fail(message, { code: "invalid_arguments" });
+        else p.log.info(pc.dim(message));
+        return;
+      }
       const target = num === undefined ? "the current branch's pull request" : `PR #${num}`;
       if (dryRun(`generate AI findings for ${target}`)) return;
 
       header("AI Pull Request Review");
-      if (getFlags().aiDisabled) {
-        p.log.info(pc.dim("AI is disabled for this invocation. Pass --ai to allow a review."));
-        return;
-      }
-
       if (num === undefined) {
         const active = await getActivePullRequest();
         if (!active) {
