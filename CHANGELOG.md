@@ -3,6 +3,32 @@
 All notable changes to this project are documented here.
 This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- Expose `ggh_agent_brief`, bounded `ggh_ci_why`, and `ggh_inbox` as read-only
+  MCP tools; annotate every MCP tool with `readOnlyHint: true`, negotiate
+  `protocolVersion` up to `2025-11-25`, handle `notifications/cancelled`, and
+  return `isError: true` for tool-level failures.
+
+### Fixed
+
+- Classify failed `checks` and `pr diff` reads instead of returning exit 0 with
+  empty results, keep zero-check and pending PRs distinct from all-passed
+  (including queued or awaiting-approval workflow runs), refuse `checks --watch`
+  with `--json`/`--agent`, and allow `checks -R owner/repo` without a local
+  checkout.
+- Query `mergeStateStatus` in `inbox` so `BLOCKED`, `BEHIND`, `DIRTY`, and
+  `UNKNOWN` PRs are not reported as ready to merge, and include the auth
+  preflight inside the 20-second deadline.
+- Harden git and `gh` subprocesses: drop inherited `GIT_DIR`/`GIT_WORK_TREE`/
+  `GIT_INDEX_FILE`/`GIT_COMMON_DIR` when an explicit `cwd` is passed (while
+  letting explicit env overrides win), append `maintenance.auto=false` and
+  `gc.auto=0` via `GIT_CONFIG_COUNT`, and set `GIT_TERMINAL_PROMPT=0` and
+  `GH_PROMPT_DISABLED=1` in non-interactive runs.
+- Bound `getStackGraph` `git rev-list` fan-out to at most 8 concurrent workers.
+
 ## 0.7.0-beta.1 - 2026-12-02
 
 ### Added
