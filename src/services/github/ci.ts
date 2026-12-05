@@ -52,21 +52,25 @@ const PENDING_RUN_STATUSES = new Set(["queued", "in_progress", "waiting", "pendi
 /** Workflow runs queued, running, or awaiting approval before check-runs exist. */
 export async function listPendingWorkflowRuns(headSha: string, cwd = process.cwd()): Promise<CheckRunResult[]> {
   if (!headSha) return [];
-  const { stdout } = await ghApi([`repos/{owner}/{repo}/actions/runs?head_sha=${encodeURIComponent(headSha)}&per_page=100`], { cwd });
-  const rows = array(object(JSON.parse(stdout)).workflow_runs);
-  return rows.flatMap((row) => {
-    const r = object(row);
-    const status = r.status === null || r.status === undefined ? "" : string(r.status).toLowerCase();
-    const conclusion = r.conclusion === null || r.conclusion === undefined ? "" : string(r.conclusion).toLowerCase();
-    if (!PENDING_RUN_STATUSES.has(status) && conclusion !== "action_required") return [];
-    const name = typeof r.name === "string" && r.name ? r.name : typeof r.display_title === "string" && r.display_title ? r.display_title : `workflow #${integer(r.id)}`;
-    return [{
-      name,
-      state: "PENDING",
-      description: status === "action_required" || conclusion === "action_required" ? "awaiting approval" : status || "pending",
-      ...(typeof r.html_url === "string" ? { link: r.html_url } : {}),
-    }];
-  });
+  try {
+    const { stdout } = await ghApi([`repos/{owner}/{repo}/actions/runs?head_sha=${encodeURIComponent(headSha)}&per_page=100`], { cwd });
+    const rows = array(object(JSON.parse(stdout)).workflow_runs);
+    return rows.flatMap((row) => {
+      const r = object(row);
+      const status = r.status === null || r.status === undefined ? "" : string(r.status).toLowerCase();
+      const conclusion = r.conclusion === null || r.conclusion === undefined ? "" : string(r.conclusion).toLowerCase();
+      if (!PENDING_RUN_STATUSES.has(status) && conclusion !== "action_required") return [];
+      const name = typeof r.name === "string" && r.name ? r.name : typeof r.display_title === "string" && r.display_title ? r.display_title : `workflow #${integer(r.id)}`;
+      return [{
+        name,
+        state: "PENDING",
+        description: status === "action_required" || conclusion === "action_required" ? "awaiting approval" : status || "pending",
+        ...(typeof r.html_url === "string" ? { link: r.html_url } : {}),
+      }];
+    });
+  } catch (err) {
+    throw classifyGitHubError(err, "workflow runs");
+  }
 }
 
 export async function collectCiEvidence(options: { target?: string; run?: boolean; maxBytes: number; context: number }): Promise<CiEvidence> {

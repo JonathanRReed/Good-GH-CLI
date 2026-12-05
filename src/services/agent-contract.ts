@@ -340,6 +340,13 @@ export const coreResultSchemas = {
     { type: "object", required: ["status", "reason"], properties: { status: { const: "no_op" }, reason: { const: "no_remotes" } } },
   ] } },
   ciWhy: { commandPaths: [["ci", "why"]], schema: ciEvidenceResultSchema },
+  checks: { commandPaths: [["checks"]], schema: { type: "object", additionalProperties: false,
+    description: "Single-shot CI check status for a PR. --watch is human-mode only (refused with --agent/--json unless --dry-run); -R requires [pr].",
+    required: ["pullRequest", "checks", "status"], properties: {
+      pullRequest: { type: "object", additionalProperties: true, required: ["number", "title", "state", "url"], properties: { number: { type: "integer", minimum: 1 }, title: { type: "string" }, state: { type: "string" }, url: { type: "string" }, headRefOid: { type: "string" } } },
+      checks: { type: "array", items: { type: "object", additionalProperties: true, required: ["name", "state"], properties: { name: { type: "string" }, state: { type: "string" }, description: { type: "string" }, link: { type: "string" } } } },
+      status: { enum: ["none", "passed", "pending", "failed"] },
+    } } },
   projects: { commandPaths: [["projects"]], includesSubcommands: true, schema: projectsResultSchema },
   go: { commandPaths: [["go"]], schema: { type: "object", required: ["schemaVersion"], properties: { schemaVersion: { const: 1 }, path: { type: "string" }, target: { enum: ["cd", "editor", "t3"] }, query: { type: "string" }, candidates: { type: "array", items: { type: "object" } } }, anyOf: [{ required: ["path", "target"] }, { required: ["query", "candidates"] }] } },
   coverage: "Partial field schemas. Optional fields vary by outcome. Other command result payloads are not yet specified.",

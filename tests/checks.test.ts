@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot, runFixture, type FixtureResponse } from "./cli-fixture.ts";
 
@@ -28,7 +28,12 @@ beforeAll(() => {
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 function runChecks(args: string[], responses: FixtureResponse[], cwd = repo) {
-  return runFixture(["checks", ...args], { root, cwd, responses });
+  const strictResponses: FixtureResponse[] = [
+    { prefix: ["pr", "view", "--json", "number,title,state,url,headRefOid", "--repo"], exitCode: 1, stderr: "argument required when using the --repo flag" },
+    { prefix: ["pr", "view", "--repo"], exitCode: 1, stderr: "argument required when using the --repo flag" },
+    ...responses,
+  ];
+  return runFixture(["checks", ...args], { root, cwd, responses: strictResponses });
 }
 
 describe("truthful checks and PR diff reads", () => {
@@ -154,6 +159,29 @@ describe("truthful checks and PR diff reads", () => {
     expect(human.stderr).not.toContain("No CI");
   });
 
+  it("fails classified instead of returning status none when the Actions fallback errors", async () => {
+    const rateLimited: FixtureResponse[] = [
+      { prefix: ["pr", "view"], stdout: JSON.stringify(activePr) },
+      { prefix: ["pr", "checks"], exitCode: 1, stderr: "no checks reported on the 'feat/checks' branch" },
+      {
+        prefix: ["api", `repos/{owner}/{repo}/actions/runs?head_sha=${headSha}&per_page=100`],
+        exitCode: 1,
+        stderr: "HTTP 429: Too Many Requests\nRetry-After: 30",
+      },
+    ];
+    const agent = await runChecks(["--agent"], rateLimited);
+    expect(agent.exitCode).toBe(1);
+    expect(JSON.parse(agent.stdout)).toMatchObject({
+      status: "failed",
+      error: { code: "rate_limited", retryAfterSeconds: 30 },
+      effects: { uncertain: [] },
+    });
+
+    const human = await runChecks([], rateLimited);
+    expect(human.exitCode).toBe(1);
+    expect(human.stderr).not.toContain("No CI checks reported");
+  });
+
   it("refuses --watch with --agent instead of returning immediately", async () => {
     const result = await runChecks(["--watch", "--agent"], []);
     expect(result.exitCode).toBe(1);
@@ -161,14 +189,52 @@ describe("truthful checks and PR diff reads", () => {
     expect(result.calls).toEqual([]);
   });
 
-  it("supports checks -R owner/repo without a local git checkout", async () => {
-    const result = await runChecks(["-R", "fixture/repo", "--agent"], [
-      { prefix: ["pr", "view"], stdout: JSON.stringify(activePr) },
-      { prefix: ["pr", "checks"], stdout: JSON.stringify([{ name: "build", state: "SUCCESS", description: "ok" }]) },
+  it("requires a PR number with -R before calling gh and works with -R plus a PR number outside a checkout", async () => {
+    const missing = await runChecks(["-R", "fixture/repo", "--agent"], [
+      { prefix: ["pr", "view", "7"], stdout: JSON.stringify(activePr) },
+      { prefix: ["pr", "checks", "7"], stdout: JSON.stringify([{ name: "build", state: "SUCCESS", description: "ok" }]) },
     ], outside);
-    expect(result.exitCode, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout)).toMatchObject({ status: "succeeded", result: { pullRequest: { number: 7 }, status: "passed" } });
-    expect(result.calls.some(call => call[0] === "pr" && call[1] === "view" && call.includes("--repo") && call.includes("fixture/repo"))).toBe(true);
-    expect(result.calls.some(call => call[0] === "pr" && call[1] === "checks" && call.includes("--repo") && call.includes("fixture/repo"))).toBe(true);
+    expect(missing.exitCode).toBe(1);
+    expect(JSON.parse(missing.stdout)).toMatchObject({
+      status: "needs_input",
+      error: { code: "missing_input" },
+      requiredInputs: [{ name: "pr" }],
+      effects: { uncertain: [] },
+    });
+    expect(missing.calls).toEqual([]);
+
+    const invalid = await runChecks(["abc", "-R", "fixture/repo", "--agent"], [], outside);
+    expect(invalid.exitCode).toBe(1);
+    expect(JSON.parse(invalid.stdout)).toMatchObject({ status: "failed", error: { code: "invalid_arguments" } });
+    expect(invalid.calls).toEqual([]);
+
+    const explicit = await runChecks(["7", "-R", "fixture/repo", "--agent"], [
+      { prefix: ["pr", "view", "7"], stdout: JSON.stringify(activePr) },
+      { prefix: ["pr", "checks", "7"], stdout: JSON.stringify([{ name: "build", state: "SUCCESS", description: "ok" }]) },
+    ], outside);
+    expect(explicit.exitCode, explicit.stderr).toBe(0);
+    expect(JSON.parse(explicit.stdout)).toMatchObject({
+      status: "succeeded",
+      result: { pullRequest: { number: 7, headRefOid: headSha }, status: "passed" },
+    });
+    expect(explicit.calls.some(call => call[0] === "pr" && call[1] === "view" && call[2] === "7" && call.includes("--repo") && call.includes("fixture/repo"))).toBe(true);
+    expect(explicit.calls.some(call => call[0] === "pr" && call[1] === "checks" && call[2] === "7" && call.includes("--repo") && call.includes("fixture/repo"))).toBe(true);
+  });
+
+  it("publishes the checks result schema and human-only --watch help in agent schema and skill reference", async () => {
+    const schemaRun = await runFixture(["agent", "schema", "checks"], { root, cwd: outside });
+    expect(schemaRun.exitCode, schemaRun.stderr).toBe(0);
+    const schema = JSON.parse(schemaRun.stdout);
+    expect(schema.resultSchemas.checks.schema.properties.status.enum).toEqual(["none", "passed", "pending", "failed"]);
+    expect(schema.resultSchemas.checks.schema.properties.pullRequest.properties.headRefOid.type).toBe("string");
+
+    const help = await runChecks(["--help"], [], outside);
+    expect(help.exitCode).toBe(0);
+    expect(help.stdout).toContain("--watch");
+    expect(help.stdout).toMatch(/--watch.*(?:--json|--agent|human)/i);
+
+    const reference = readFileSync(join(import.meta.dir, "..", "skills", "ggh", "reference.md"), "utf8");
+    expect(reference).toContain("| `ggh checks` | `[pr]` |");
+    expect(reference).toContain("[checks](#checks)");
   });
 });

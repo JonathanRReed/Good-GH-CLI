@@ -10,6 +10,7 @@ import {
   type CheckRunResult,
 } from "../services/github.ts";
 import { getCurrentBranch } from "../services/git.ts";
+import { parsePositiveSafeInteger } from "../utils/numeric-target.ts";
 import { fail, failFromGitHub, header, jsonOut, p, pc } from "../utils/ui.ts";
 import { isDryRun } from "../utils/flags.ts";
 
@@ -33,14 +34,24 @@ function summarizeChecks(checks: readonly CheckRunResult[]): { status: ChecksSta
 
 export function registerChecksCommand(program: Command): void {
   program
-    .command("checks")
-    .description("CI status for this branch's pull request")
-    .option("-w, --watch", "Continuously watch checks until completion")
+    .command("checks [pr]")
+    .description("CI status for this branch's pull request or a PR number")
+    .option("-w, --watch", "Continuously watch checks until completion (human mode only; incompatible with --json and --agent)")
     .option("--timeout <seconds>", "Give up watching after this long", "1800")
     .option("--dry-run", "Show what would be checked without watching")
-    .action(async (options?: { watch?: boolean; timeout?: string; dryRun?: boolean }) => {
+    .action(async (prArg?: string, options?: { watch?: boolean; timeout?: string; dryRun?: boolean }) => {
       if (options?.watch && getFlags().json && !isDryRun()) {
         fail("--watch cannot be used with --json or --agent. Omit --watch for a single check, or omit --json/--agent to stream progress.", { code: "invalid_arguments" });
+        return;
+      }
+
+      const prNumber = prArg === undefined ? undefined : parsePositiveSafeInteger(prArg);
+      if (prNumber === null) { fail(`Invalid pull request number: "${prArg}". Use a positive integer.`, { code: "invalid_arguments" }); return; }
+      const explicitRepo = parseRepoFlag();
+      if (explicitRepo && prNumber === undefined) {
+        fail(`A pull request number is required with -R ${explicitRepo.repoArg}. Pass a PR number, e.g. \`ggh checks 123 -R ${explicitRepo.repoArg}\`.`, {
+          code: "missing_input", requiredInputs: [{ name: "pr", description: `Pull request number in ${explicitRepo.repoArg}` }],
+        });
         return;
       }
 
@@ -50,22 +61,21 @@ export function registerChecksCommand(program: Command): void {
 
       if (!(await requireAuth())) return;
 
-      const explicitRepo = parseRepoFlag();
-      const currentBranch = explicitRepo ? null : await getCurrentBranch();
+      const currentBranch = prNumber || explicitRepo ? null : await getCurrentBranch();
       const s = p.spinner();
-      s.start(`Fetching active Pull Request for ${pc.cyan(explicitRepo ? explicitRepo.repoArg : (currentBranch ?? "HEAD"))}...`);
+      s.start(`Fetching Pull Request ${pc.cyan(prNumber ? `#${prNumber}` : (currentBranch ?? "HEAD"))}${explicitRepo ? ` in ${pc.cyan(explicitRepo.repoArg)}` : ""}...`);
 
       let activePr;
       try {
-        activePr = await getActivePullRequest();
+        activePr = await getActivePullRequest(undefined, prNumber);
       } catch (err) {
         s.stop(pc.red("Failed to fetch active Pull Request."));
         failFromGitHub(err);
         return;
       }
       if (!activePr) {
-        const message = explicitRepo
-          ? `No active Pull Request found for ${explicitRepo.repoArg}.`
+        const message = prNumber
+          ? `Pull Request #${prNumber} not found${explicitRepo ? ` in ${explicitRepo.repoArg}` : ""}.`
           : `No active Pull Request found for branch ${currentBranch}.`;
         s.stop(pc.yellow(message));
         fail(message, { code: "not_found" });
@@ -77,7 +87,7 @@ export function registerChecksCommand(program: Command): void {
       async function fetchChecks(): Promise<CheckRunResult[]> {
         const checks = await getPullRequestChecks(undefined, pr.number);
         if (checks.length > 0 || !pr.headRefOid) return checks;
-        return listPendingWorkflowRuns(pr.headRefOid).catch(() => []);
+        return listPendingWorkflowRuns(pr.headRefOid);
       }
 
       if (getFlags().json) {

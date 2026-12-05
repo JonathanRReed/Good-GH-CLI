@@ -107,14 +107,14 @@ export interface ActivePullRequestInfo {
 }
 
 
-export async function getActivePullRequest(cwd = process.cwd()): Promise<ActivePullRequestInfo | null> {
+export async function getActivePullRequest(cwd = process.cwd(), prNumber?: number): Promise<ActivePullRequestInfo | null> {
   try {
-    const result = await gh(["pr", "view", "--json", "number,title,state,url,headRefOid"], {
+    const result = await gh(["pr", "view", ...(prNumber ? [String(prNumber)] : []), "--json", "number,title,state,url,headRefOid"], {
       cwd,
       reject: false,
     });
     if (result.exitCode !== 0) {
-      if (NO_BRANCH_PR.test(`${result.stderr}\n${result.stdout}`)) return null;
+      if (!prNumber && NO_BRANCH_PR.test(`${result.stderr}\n${result.stdout}`)) return null;
       throw classifyGitHubError(result, "active pull request");
     }
     if (!result.stdout.trim()) return null;
