@@ -137,7 +137,7 @@ Every managed command accepts `--agent`. It wraps this payload in `result` and d
 | `ggh discard` | `[files...]` | --all, --yes, --include-untracked, --agent, --quiet, --no-input, --json, --dry-run | Unspecified |
 | `ggh undo` |  | --yes, --agent, --quiet, --no-input, --json, --dry-run | Unspecified |
 | `ggh resolve` |  | --yes, --dry-run, --agent, --quiet, --no-input, --json | Unspecified |
-| `ggh checks` |  | --watch, --timeout value, --dry-run, --agent, --quiet, --no-input, --json, --repo value | Unspecified |
+| `ggh checks` | `[pr]` | --watch, --timeout value, --dry-run, --agent, --quiet, --no-input, --json, --repo value | [checks](#checks) |
 | `ggh ci` |  | --agent, --quiet, --no-input, --json, --repo value | Unspecified |
 | `ggh ci why` | `[target]` | --run, --max-bytes value, --max-output-bytes value, --context value, --agent, --quiet, --no-input, --json, --repo value | [ciWhy](#ciwhy) |
 | `ggh run` | `[runId]` | --branch value, --status value, --workflow value, --all-branches, --limit value, --yes, --agent, --quiet, --no-input, --ai, --no-ai, --json, --dry-run, --repo value | [run](#run) |
@@ -709,6 +709,7 @@ Coverage: Partial field schemas. Optional fields vary by outcome. Other command 
 | `result.sections.reviewRequested [oneOf 1].items[].checks` | string / null | yes |  | Head commit rollup. Null means no checks; UNKNOWN means GitHub did not return it. |
 | `result.sections.reviewRequested [oneOf 1].items[].reviewDecision` | string / null | yes |  | Null means the base branch requires no review. |
 | `result.sections.reviewRequested [oneOf 1].items[].mergeable` | `["MERGEABLE","CONFLICTING","UNKNOWN"]` | yes |  |  |
+| `result.sections.reviewRequested [oneOf 1].items[].mergeStateStatus` | `["BEHIND","BLOCKED","CLEAN","DIRTY","DRAFT","HAS_HOOKS","UNKNOWN","UNSTABLE"]` | yes |  |  |
 | `result.sections.reviewRequested [oneOf 1].items[].mergeQueue` | varies | yes |  |  |
 | `result.sections.reviewRequested [oneOf 1].items[].mergeQueue [anyOf 1]` | null | yes |  |  |
 | `result.sections.reviewRequested [oneOf 1].items[].mergeQueue [anyOf 2]` | object | yes |  |  |
@@ -755,6 +756,7 @@ Coverage: Partial field schemas. Optional fields vary by outcome. Other command 
 | `result.sections.needsFix [oneOf 1].items[].checks` | string / null | yes |  | Head commit rollup. Null means no checks; UNKNOWN means GitHub did not return it. |
 | `result.sections.needsFix [oneOf 1].items[].reviewDecision` | string / null | yes |  | Null means the base branch requires no review. |
 | `result.sections.needsFix [oneOf 1].items[].mergeable` | `["MERGEABLE","CONFLICTING","UNKNOWN"]` | yes |  |  |
+| `result.sections.needsFix [oneOf 1].items[].mergeStateStatus` | `["BEHIND","BLOCKED","CLEAN","DIRTY","DRAFT","HAS_HOOKS","UNKNOWN","UNSTABLE"]` | yes |  |  |
 | `result.sections.needsFix [oneOf 1].items[].mergeQueue` | varies | yes |  |  |
 | `result.sections.needsFix [oneOf 1].items[].mergeQueue [anyOf 1]` | null | yes |  |  |
 | `result.sections.needsFix [oneOf 1].items[].mergeQueue [anyOf 2]` | object | yes |  |  |
@@ -801,6 +803,7 @@ Coverage: Partial field schemas. Optional fields vary by outcome. Other command 
 | `result.sections.readyToMerge [oneOf 1].items[].checks` | string / null | yes |  | Head commit rollup. Null means no checks; UNKNOWN means GitHub did not return it. |
 | `result.sections.readyToMerge [oneOf 1].items[].reviewDecision` | string / null | yes |  | Null means the base branch requires no review. |
 | `result.sections.readyToMerge [oneOf 1].items[].mergeable` | `["MERGEABLE","CONFLICTING","UNKNOWN"]` | yes |  |  |
+| `result.sections.readyToMerge [oneOf 1].items[].mergeStateStatus` | `["BEHIND","BLOCKED","CLEAN","DIRTY","DRAFT","HAS_HOOKS","UNKNOWN","UNSTABLE"]` | yes |  |  |
 | `result.sections.readyToMerge [oneOf 1].items[].mergeQueue` | varies | yes |  |  |
 | `result.sections.readyToMerge [oneOf 1].items[].mergeQueue [anyOf 1]` | null | yes |  |  |
 | `result.sections.readyToMerge [oneOf 1].items[].mergeQueue [anyOf 2]` | object | yes |  |  |
@@ -975,6 +978,25 @@ Coverage: Partial field schemas. Optional fields vary by outcome. Other command 
 | `result.unavailable[].reason` | string | yes |  |  |
 | `result.unavailable[].runId` | integer | no |  |  |
 | `result.unavailable[].job` | string | no |  |  |
+
+## checks
+
+| Field | Type / values | Required in parent | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `result` | object | no |  | Single-shot CI check status for a PR. --watch is human-mode only (refused with --agent/--json unless --dry-run); -R requires [pr]. |
+| `result.pullRequest` | object | yes |  |  |
+| `result.pullRequest.number` | integer | yes |  |  |
+| `result.pullRequest.title` | string | yes |  |  |
+| `result.pullRequest.state` | string | yes |  |  |
+| `result.pullRequest.url` | string | yes |  |  |
+| `result.pullRequest.headRefOid` | string | no |  |  |
+| `result.checks` | array | yes |  |  |
+| `result.checks[]` | object | no |  |  |
+| `result.checks[].name` | string | yes |  |  |
+| `result.checks[].state` | string | yes |  |  |
+| `result.checks[].description` | string | no |  |  |
+| `result.checks[].link` | string | no |  |  |
+| `result.status` | `["none","passed","pending","failed"]` | yes |  |  |
 
 ## projects
 

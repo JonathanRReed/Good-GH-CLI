@@ -6,6 +6,7 @@ import { checkLargeFiles, getGitPath, getStagedDiff, getStatus, requireGitRepo }
 import { scanCodeHygiene } from "../utils/diff.ts";
 import { emitJson, fail, header, p, pc, selectMenu, jsonOut, unknownAction, confirmOrAbort } from "../utils/ui.ts";
 import { parseCommandArguments, quoteShellArgument } from "../utils/command-args.ts";
+import { inheritedGitOverrideEnv } from "../utils/exec.ts";
 import { dryRun } from "../utils/flags.ts";
 
 /** Hooks are executable files, never paths supplied by a caller. */
@@ -106,10 +107,11 @@ Examples:
   hook.command("check")
     .description("Check staged content only; never commit, stage, prompt, or invoke AI")
     .action(async () => {
-      if (!(await requireGitRepo())) return;
-      const status = await getStatus();
-      const issues = scanCodeHygiene(await getStagedDiff());
-      const large = await checkLargeFiles(status.staged);
+      const env = inheritedGitOverrideEnv();
+      if (!(await requireGitRepo(undefined, env))) return;
+      const status = await getStatus(undefined, env);
+      const issues = scanCodeHygiene(await getStagedDiff(undefined, env));
+      const large = await checkLargeFiles(status.staged, undefined, env);
       const ok = status.conflicts.length === 0 && issues.length === 0 && large.blocked.length === 0;
       if (!ok) process.exitCode = 1;
       if (jsonOut({ ok, conflicts: status.conflicts, issues, ...large })) return;

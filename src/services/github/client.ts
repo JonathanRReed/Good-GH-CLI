@@ -3,7 +3,7 @@
  */
 
 import { run, type RunOptions, type RunResult } from "../../utils/exec.ts";
-import { getFlags } from "../runtime.ts";
+import { getFlags, isNonInteractive } from "../runtime.ts";
 
 
 export interface GitHubAccount {
@@ -100,7 +100,7 @@ function retryAfter(text: string): number | undefined {
 }
 
 /** gh output that describes a failed connection rather than a GitHub answer. */
-const NETWORK_ERROR = /dial tcp|proxyconnect|connection refused|connection reset|could not resolve host|no such host|i\/o timeout|tls handshake timeout|network is unreachable|context deadline exceeded|error connecting to|econnrefused|econnreset|enotfound|etimedout|eai_again/i;
+const NETWORK_ERROR = /dial tcp|proxyconnect|connection refused|connection reset|could not resolve host|no such host|i\/o timeout|tls handshake timeout|network is unreachable|context deadline exceeded|error connecting to|timed out|econnrefused|econnreset|enotfound|etimedout|eai_again/i;
 
 export function classifyGitHubError(err: unknown, context = ""): GitHubError {
   if (err instanceof GitHubError) return err;
@@ -215,12 +215,15 @@ export async function requireGitHubRepo(): Promise<boolean> {
 }
 
 function mergeEnv(options?: RunOptions): NodeJS.ProcessEnv | undefined {
-  const base = options?.env ? { ...options.env } : undefined;
-  if (base?.GH_HOST) return base;
-  const host = getActiveHost();
-  if (host === "github.com" && !base) return undefined;
-  if (host === "github.com") return base;
-  return { ...base, GH_HOST: host };
+  const base: NodeJS.ProcessEnv = options?.env ? { ...options.env } : {};
+  if (isNonInteractive() && base.GH_PROMPT_DISABLED === undefined) {
+    base.GH_PROMPT_DISABLED = "1";
+  }
+  if (!base.GH_HOST) {
+    const host = getActiveHost();
+    if (host !== "github.com") base.GH_HOST = host;
+  }
+  return Object.keys(base).length > 0 ? base : undefined;
 }
 
 /** Appends `-R owner/name` when the user targeted another repository. */
@@ -260,6 +263,9 @@ export function stdinTextRequest(
 export async function ghApi(args: string[], options: RunOptions = {}): Promise<RunResult> {
   const parsed = parseRepoFlag();
   const extra: NodeJS.ProcessEnv = {};
+  if (isNonInteractive() && options.env?.GH_PROMPT_DISABLED === undefined) {
+    extra.GH_PROMPT_DISABLED = "1";
+  }
   if (parsed) {
     extra.GH_REPO = parsed.nameWithOwner;
     extra.GH_HOST = parsed.host;
@@ -341,9 +347,12 @@ export async function getGitHubAuthStatus(host = getActiveHost(), refresh = fals
 async function fetchAuthStatus(host: string, timeoutMs?: number): Promise<GitHubAccount> {
   const args = ["auth", "status", "--json", "hosts"];
   args.push("--hostname", host || "github.com");
+  const deadline = timeoutMs === undefined ? undefined : performance.now() + timeoutMs;
+  const remaining = () => (deadline === undefined ? undefined : Math.max(0, deadline - performance.now()));
+  if (timeoutMs !== undefined && timeoutMs <= 0) return { authenticated: false, host, unreachable: "gh auth status timed out" };
   let failure: string;
   try {
-    const { stdout, stderr, exitCode } = await ghGlobal(args, { reject: false, timeoutMs });
+    const { stdout, stderr, exitCode } = await ghGlobal(args, { reject: false, ...(timeoutMs === undefined ? {} : { timeoutMs: Math.max(1, Math.ceil(timeoutMs)) }) });
     failure = stderr.trim();
     if (stdout && stdout.trim()) {
       const parsed = JSON.parse(stdout);
@@ -375,11 +384,16 @@ async function fetchAuthStatus(host: string, timeoutMs?: number): Promise<GitHub
       }
     }
     if (exitCode !== 0 && /unknown flag: --json|unknown shorthand flag.*json|flag provided but not defined.*json/i.test(stderr)) {
-      const { stdout: login } = await ghGlobal(["api", "user", "--hostname", host, "--jq", ".login"]);
+      const apiBudget = remaining();
+      if (apiBudget !== undefined && apiBudget <= 0) return { authenticated: false, host, unreachable: "gh auth status timed out" };
+      const { stdout: login } = await ghGlobal(["api", "user", "--hostname", host, "--jq", ".login"], apiBudget === undefined ? {} : { timeoutMs: Math.max(1, Math.ceil(apiBudget)) });
       if (/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(login.trim())) {
         let protocol: "https" | "ssh" = "https";
-        const config = await ghGlobal(["config", "get", "git_protocol", "--host", host], { reject: false });
-        if (config.exitCode === 0 && config.stdout.trim() === "ssh") protocol = "ssh";
+        const configBudget = remaining();
+        if (configBudget === undefined || configBudget > 0) {
+          const config = await ghGlobal(["config", "get", "git_protocol", "--host", host], { reject: false, ...(configBudget === undefined ? {} : { timeoutMs: Math.max(1, Math.ceil(configBudget)) }) });
+          if (config.exitCode === 0 && config.stdout.trim() === "ssh") protocol = "ssh";
+        }
         cachedHost = host;
         return { authenticated: true, login: login.trim(), host, protocol };
       }
@@ -400,8 +414,8 @@ async function fetchAuthStatus(host: string, timeoutMs?: number): Promise<GitHub
  */
 
 
-export async function requireAuth(): Promise<boolean> {
-  const auth = await getGitHubAuthStatus(parseRepoFlag()?.host ?? getActiveHost());
+export async function requireAuth(timeoutMs?: number): Promise<boolean> {
+  const auth = await getGitHubAuthStatus(parseRepoFlag()?.host ?? getActiveHost(), false, timeoutMs);
   if (auth.authenticated) return true;
   const { fail } = await import("../../utils/ui.ts");
   if (auth.unreachable) {

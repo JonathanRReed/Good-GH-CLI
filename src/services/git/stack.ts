@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { execGitWithRetry } from "./exec.ts";
 import { getCurrentBranch, listBranches, resolveBranchRef } from "./branch.ts";
+import { projectPool } from "../projects/git.ts";
 import { replaceFile } from "../../utils/replace-file.ts";
 
 export interface StackNode {
@@ -409,9 +410,10 @@ export async function getStackGraph(cwd = process.cwd()): Promise<Map<string, St
     if (node.parent) graph.get(node.parent)?.children.push(node.branch);
   }
 
-  await Promise.all(
-    [...graph.values()].map(async (node) => {
-      if (!node.parent) return;
+  const stacked = [...graph.values()].filter((node) => node.parent !== null);
+  await projectPool(
+    stacked,
+    async (node) => {
       try {
         const { stdout } = await run(
           "git",
@@ -424,7 +426,8 @@ export async function getStackGraph(cwd = process.cwd()): Promise<Map<string, St
       } catch {
         // Unrelated histories; leave both at zero
       }
-    }),
+    },
+    8,
   );
 
   return graph;

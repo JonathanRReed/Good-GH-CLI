@@ -18,3 +18,4 @@ export type { IssueArtifact, IssueArtifacts, IssueDetail, IssueFilters, IssueIte
 export { listIssues, listIssueArtifacts, findIssuePlans, readIssuePlan, saveIssuePlan, IssuePlanTargetError, viewIssue, createIssue, setIssueState, commentOnIssue, commentOnIssueWithAttachments, editIssue } from "./github/issues.ts";
 export type { WorkflowJob, WorkflowRun } from "./github/runs.ts";
 export { listWorkflowRuns, viewWorkflowRun, getFailedRunLog, rerunWorkflowRun, cancelWorkflowRun } from "./github/runs.ts";
+export { listPendingWorkflowRuns } from "./github/ci.ts";

@@ -1,4 +1,5 @@
 import { Command } from "commander";
+import { capCiEvidenceOutput } from "../services/ci-evidence.ts";
 import { collectCiEvidence, type CiEvidence } from "../services/github/ci.ts";
 import { requireAuth, requireGitHubRepo } from "../services/github/client.ts";
 import { getFlags, setFlags } from "../services/runtime.ts";
@@ -30,58 +31,6 @@ function humanEvidence(result: CiEvidence): string {
   for (const item of result.unavailable) lines.push(`Unavailable [${item.source}${item.job ? ` / ${item.job}` : ""}]: ${item.reason}`);
   if (result.outputTruncated) lines.push(`outputTruncated: ${JSON.stringify(result.outputTruncated)}`);
   return lines.join("\n") + "\n";
-}
-
-function capOutput(result: CiEvidence, maxBytes: number): void {
-  const bytes = () => Buffer.byteLength(getFlags().json ? formatJsonOutput(result) : humanEvidence(result));
-  const bytesTotal = bytes();
-  if (bytesTotal <= maxBytes) return;
-  const omitted = { bytesTotal, maxBytes, evidenceLines: 0, annotations: 0, jobs: 0, failures: 0, runs: 0, unavailable: 0 };
-  result.outputTruncated = omitted;
-  while (bytes() > maxBytes) {
-    // Keep a sample error for each group before removing identities or coverage warnings.
-    const withExtraLines = result.failures.findLast(failure => failure.evidence.length > 1);
-    const withAnnotations = result.failures.findLast(failure => failure.annotations.length);
-    const withEvidence = result.failures.findLast(failure => failure.evidence.length);
-    const withJobs = result.failures.findLast(failure => failure.jobs && failure.jobs.length > 1);
-    if (withExtraLines) {
-      const failure = withExtraLines;
-      const line = failure.evidence.pop();
-      if (line) { failure.truncated.bytesShown -= Buffer.byteLength(line.text); omitted.evidenceLines++; }
-    } else if (withAnnotations) {
-      const annotation = withAnnotations.annotations.pop();
-      if (annotation) {
-        const size = Buffer.byteLength(JSON.stringify(annotation));
-        const shown = withAnnotations.annotations.reduce((total, item) => total + Buffer.byteLength(JSON.stringify(item)), 0);
-        withAnnotations.annotationsTruncated ??= { bytesTotal: shown + size, bytesShown: shown + size };
-        withAnnotations.annotationsTruncated.bytesShown -= size;
-        omitted.annotations++;
-      }
-    } else if (withJobs) {
-      withJobs.jobs?.pop();
-      omitted.jobs++;
-    } else if (result.failures.length > 1) {
-      const failure = result.failures.pop();
-      omitted.failures++;
-      omitted.jobs += failure?.jobs?.length ?? 1;
-      omitted.evidenceLines += failure?.evidence.length ?? 0;
-    } else if (withEvidence) {
-      const line = withEvidence.evidence.pop();
-      if (line) { withEvidence.truncated.bytesShown -= Buffer.byteLength(line.text); omitted.evidenceLines++; }
-    } else if (result.failures.length) {
-      result.failures.pop();
-      omitted.failures++;
-      omitted.jobs++;
-    } else if (result.runs.length) {
-      result.runs.pop();
-      omitted.runs++;
-    } else if (result.unavailable.length) {
-      result.unavailable.pop();
-      omitted.unavailable++;
-    } else {
-      throw new Error("Target identity exceeds --max-output-bytes. Increase the total output budget.");
-    }
-  }
 }
 
 export function registerCiCommand(program: Command): void {
@@ -119,7 +68,7 @@ export function registerCiCommand(program: Command): void {
       if (!(await requireGitHubRepo()) || !(await requireAuth())) return;
       try {
         const result = await collectCiEvidence({ target, run: options.run, maxBytes, context });
-        capOutput(result, maxOutputBytes);
+        capCiEvidenceOutput(result, maxOutputBytes, (value) => getFlags().json ? formatJsonOutput(value) : humanEvidence(value), "--max-output-bytes");
         if (jsonOut(result)) return;
         data(humanEvidence(result).trimEnd());
       } catch (err) { failFromGitHub(err); }

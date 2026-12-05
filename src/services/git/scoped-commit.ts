@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { commit, type CommitOptions } from "../git.ts";
 import { assertWindowsPrivateDirectory } from "../private-storage.ts";
 import { getFlags } from "../runtime.ts";
-import { run } from "../../utils/exec.ts";
+import { run, scrubbedGitEnv } from "../../utils/exec.ts";
 import type { StagedSnapshot } from "./split.ts";
 
 async function commitIdentity(cwd: string) {
@@ -62,7 +62,7 @@ export async function executeSnapshotCommit(snapshot: StagedSnapshot, subject: s
     writeFileSync(join(checkpoint, "state.json"), JSON.stringify({ version: 1, originalHead: snapshot.head, branch: snapshot.branch, stagedTree: snapshot.tree }) + "\n", { mode: 0o600 });
     const temporaryIndex = join(checkpoint, "temporary-index");
     writeFileSync(temporaryIndex, snapshot.indexBytes, { mode: 0o600 });
-    const output = await commitExpectedTree(snapshot, subject, body, { ...options, env: { ...process.env, GIT_INDEX_FILE: temporaryIndex } });
+    const output = await commitExpectedTree(snapshot, subject, body, { ...options, env: { ...scrubbedGitEnv(), GIT_INDEX_FILE: temporaryIndex } });
     success = true;
     return output;
   } catch (error) {
