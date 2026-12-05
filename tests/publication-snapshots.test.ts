@@ -74,13 +74,13 @@ test("repo approval mismatch blocks creation and an exact snapshot confirms with
   const preview = await runFixture([], { root, cwd: repo, responses, invoke: invoke([...args, "--dry-run"]) });
   const snapshotId = JSON.parse(preview.stdout).snapshotId;
   expect(snapshotId).toMatch(/^[a-f0-9]{64}$/);
-  for (const flags of [["--yes", "--agent"], ["--no-confirm", "--no-input"]]) {
-    const refused = await runFixture([], { root, cwd: repo, responses, invoke: invoke([...args, ...flags]) });
+  for (const flag of ["--yes", "--no-confirm"]) {
+    const refused = await runFixture([], { root, cwd: repo, responses, invoke: invoke([...args, flag, "--agent"]) });
     expect(refused.exitCode).toBe(1);
     expect(refused.calls.some(args => args[1] === "create")).toBe(false);
     const value = JSON.parse(refused.stdout);
     expect(value.status).toBe("needs_input");
-    if (flags.includes("--agent")) expect(value).toMatchObject({ error: { code: "confirmation_required" }, requiredInputs: [{ name: "--approve-plan" }], effects: { completed: [], pending: [], uncertain: [] } });
+    expect(value).toMatchObject({ error: { code: "confirmation_required" }, requiredInputs: [{ name: "--approve-plan" }], effects: { completed: [], pending: [], uncertain: [] } });
   }
   const mismatch = await runFixture([], { root, cwd: repo, responses, invoke: invoke([...args, "--approve-plan", "0".repeat(64), "--agent"]) });
   expect(mismatch.exitCode).toBe(1); expect(mismatch.calls.some(args => args[1] === "create")).toBe(false);
@@ -106,6 +106,24 @@ test("PR snapshot approval binds the supplied body before any creation", async (
   expect(mismatch.exitCode).toBe(1); expect(mismatch.calls.some(args => args[1] === "create")).toBe(false); expect(git(["remote"], repo)).toBe("");
   const approved = await runFixture([], { root, cwd: repo, responses, invoke: invoke([...args, "--approve-plan", snapshotId]) });
   expect(approved.exitCode).toBe(0); expect(approved.calls.some(args => args[0] === "pr" && args[1] === "create")).toBe(true);
+});
+
+test.each([
+  ["repo", ["repo", "create", "fixture/project", "--no-push", "--yes"]],
+  ["repo", ["repo", "create", "fixture/project", "--no-push", "--no-confirm"]],
+  ["pr", ["pr", "create", "--base", "main", "--title", "Title", "--body", "Body", "--yes"]],
+] as const)("%s create honors script confirmation flags: %j", async (command, args) => {
+  const { root, repo, bare } = fixture();
+  const responses = [
+    { prefix: ["api", "repos/fixture/project"], exitCode: 1, stderr: "HTTP 404: Not Found" },
+    { prefix: ["repo", "create"], stdout: "https://github.com/fixture/project" },
+    { prefix: ["pr", "list"], stdout: "[]" },
+    { prefix: ["pr", "create"], stdout: "https://github.com/fixture/project/pull/1" },
+  ];
+  const invoke = `${rewrite(bare)} const {runCli}=await import(${JSON.stringify(entry)}); await runCli(['bun','ggh',...${JSON.stringify([...args, "--no-input", "--json"])}]);`;
+  const result = await runFixture([], { root, cwd: repo, responses, invoke });
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(result.calls.some(call => call[0] === command && call[1] === "create")).toBe(true);
 });
 
 test("execution rechecks selected attachment bytes after approval", async () => {

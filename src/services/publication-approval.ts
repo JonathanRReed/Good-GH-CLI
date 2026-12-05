@@ -78,7 +78,7 @@ export class PublicationApprovalError extends Error {
 
 export function assertPublicationApproval(provided: string | undefined, snapshotId: string, required = false): void {
   if (required && provided === undefined) {
-    throw new PublicationApprovalError("Publication requires --approve-plan <snapshotId> without interactive input. Review a fresh --dry-run plan first.");
+    throw new PublicationApprovalError("Publication in agent mode requires --approve-plan <snapshotId>. Review a fresh --dry-run plan first.");
   }
   if (provided !== undefined && (!/^[a-f0-9]{64}$/.test(provided) || provided !== snapshotId)) {
     throw new PublicationApprovalError();

@@ -332,10 +332,15 @@ export function registerCommitCommand(program: Command): void {
           status.unstaged.length +
           status.untracked.length >
         0;
-      if (options.pr && (isNonInteractive() || options.approvePlan !== undefined)) {
-        if (!options.approvePlan || hasWorkingChanges || options.amend || (options.branch !== undefined && options.branch !== status.branch)) {
-          const message = "Publish an existing commit on the current branch. Commit any changes locally, review ggh pr create --dry-run, then pass --approve-plan <snapshotId>.";
+      const agent = getFlags().agent;
+      if (options.pr && (agent || options.approvePlan !== undefined)) {
+        if (!options.approvePlan) {
+          const message = "Review ggh pr create --dry-run for the current commit, then pass --approve-plan <snapshotId>.";
           fail(message, { code: "confirmation_required", requiredInputs: [{ name: "--approve-plan", description: message }] });
+          return;
+        }
+        if ((agent && status.staged.length > 0) || options.amend || (options.branch !== undefined && options.branch !== status.branch)) {
+          fail("Publish an existing commit on the current branch. Commit or unstage staged changes and omit --amend or a different --branch.", { code: "precondition_failed" });
           return;
         }
         await openPullRequest({ title: options.message, base: options.base, repoName: options.repoName, approvePlan: options.approvePlan });

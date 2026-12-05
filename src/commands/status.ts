@@ -3,7 +3,7 @@ import { Command } from "commander";
 import { existsSync, statSync } from "node:fs";
 import { readCheckoutState } from "../services/git/checkout-state.ts";
 import { join } from "node:path";
-import { branchSettings, pushTarget } from "../services/git/push-target.ts";
+import { branchSettings, PushUpstreamAliasError, pushTarget } from "../services/git/push-target.ts";
 import { getFlags } from "../services/runtime.ts";
 import { NOT_A_GIT_REPOSITORY, checkSubmodules, getAheadBehind, getAheadOfDefault, getRepoRoot, getRemotes, getStatus, worktreeList } from "../services/git.ts";
 import { getActivePullRequest, getGitHubAuthStatus, type GitHubAccount } from "../services/github.ts";
@@ -196,7 +196,9 @@ async function renderMachineStatus(options?: { remote?: boolean; providers?: boo
   if (agent) {
     if (!root) { fail(NOT_A_GIT_REPOSITORY, { code: "invalid_arguments" }); return; }
     const [settings, remotes] = await Promise.all([branchSettings(root), getRemotes(root)]);
-    const remote = branch ? pushTarget(branch, remotes, settings) : null;
+    let remote = null;
+    try { remote = branch ? pushTarget(branch, remotes, settings) : null; }
+    catch (error) { if (!(error instanceof PushUpstreamAliasError)) throw error; }
     const destination = remote ? remote.remote === "." ? remote.branch : `${remote.remote}/${remote.branch}` : null;
     const base = branch ? settings.get(`branch.${branch}.gh-merge-base`) : undefined;
     const fetchPath = join(directory, "FETCH_HEAD");

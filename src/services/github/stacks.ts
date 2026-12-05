@@ -137,6 +137,7 @@ export async function registerNativeStack(targets: PullRequestTarget[]): Promise
     return { state: "skipped", reason: "The pull requests are not all in one repository." };
   }
   const desired = targets.map(target => target.number);
+  let posting = false;
   try {
     const memberships = new Map<number, NativeStack | null>();
     for (const target of targets) memberships.set(target.number, await findNativeStack(target));
@@ -146,16 +147,15 @@ export async function registerNativeStack(targets: PullRequestTarget[]): Promise
     const path = plan.action === "create"
       ? `repos/${first.nameWithOwner}/stacks`
       : `repos/${first.nameWithOwner}/stacks/${plan.number}/add`;
+    posting = true;
     const { stdout } = await stackApi(first, ["-X", "POST", path], { pull_requests: plan.pullRequests });
     const stack = toStack(JSON.parse(stdout || "null"));
     if (!stack) throw new Error("GitHub did not return the stack.");
     return { state: plan.action === "create" ? "created" : "extended", number: stack.number, pullRequests: stack.pullRequests.map(pr => pr.number) };
   } catch (err) {
     const error = classifyGitHubError(err, "stack registration");
-    const reason = error.kind === "not_found"
-      ? "Stacked pull requests are not available for this repository."
-      : error.message;
-    return { state: "unavailable", reason };
+    if (!posting && error.kind === "not_found") return { state: "skipped", reason: "Stacked pull requests are not available for this repository." };
+    return { state: "unavailable", reason: error.message };
   }
 }
 

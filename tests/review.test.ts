@@ -118,6 +118,14 @@ describe("review checkout", () => {
     expect(readFileSync(join(worktree, "keep"), "utf8")).toBe("leave this here\n");
 
     rmSync(worktree, { recursive: true });
+    const headExists = async () => (await run("git", ["cat-file", "-e", `${head}^{commit}`], { cwd: repo, reject: false })).exitCode === 0;
+    expect(await headExists()).toBe(false);
+    const branchBlocked = await runFixture([], { root: parent, cwd: repo, responses, invoke: legacyPrMenu("worktree", ["-R", "other/project"]) });
+    expect(branchBlocked.exitCode).toBe(1);
+    expect(branchBlocked.stderr).toContain("existing branch 'pr-42'");
+    expect(await headExists()).toBe(false);
+    expect((await git(repo, ["rev-parse", "pr-42"])).stdout.trim()).toBe(base);
+
     await git(repo, ["branch", "-m", "pr-42", "saved-pr-42"]);
     const created = await runFixture([], { root: parent, cwd: repo, responses, invoke: legacyPrMenu("worktree", ["-R", "other/project"]) });
     expect(created.exitCode, created.stderr).toBe(0);

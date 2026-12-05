@@ -539,7 +539,7 @@ function submitProgress(checkpoint: StackRecoveryCheckpoint, linkNative: boolean
   if (linkNative) {
     if (native && "number" in native && (native.state === "created" || native.state === "extended" || native.state === "unchanged")) progress.completed.push("link_native_stack");
     else if (native?.state === "unavailable" || (!native && checkpoint.activeIndex === checkpoint.entries.length)) progress.uncertain.push("link_native_stack");
-    else progress.remaining.push("link_native_stack");
+    else if (native?.state !== "skipped") progress.remaining.push("link_native_stack");
   }
   return progress;
 }
@@ -1066,6 +1066,7 @@ export function registerStackCommand(program: Command): void {
         }
 
         await switchBranch(original, false, cwd).catch(() => undefined);
+        const nativePreviouslyStarted = checkpoint.activeIndex === checkpoint.entries.length;
         if (linkNative) {
           // Save that registration is in progress before sending the request.
           checkpoint.activeIndex = checkpoint.entries.length;
@@ -1078,8 +1079,8 @@ export function registerStackCommand(program: Command): void {
             : plan.length < 2 ? "A GitHub stack needs at least two pull requests."
               : "GitHub stacks are linear; this selection is not a single chain.",
         };
-        if (nativeStack.state === "unavailable") {
-          await stop("Could not confirm GitHub stack registration. " + nativeStack.reason, nativeStack);
+        if (nativeStack.state === "unavailable" || (linkNative && nativePreviouslyStarted && nativeStack.state === "skipped")) {
+          await stop("Could not confirm GitHub stack registration. " + nativeStack.reason, { state: "unavailable", reason: nativeStack.reason });
           return;
         }
         await save({ state: "succeeded" }, nativeStack);

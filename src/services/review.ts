@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../utils/exec.ts";
-import { getRepoRoot, getRemotes } from "./git/branch.ts";
+import { getRepoRoot, getRemotes, hasBranch } from "./git/branch.ts";
 import { checkoutForReview, worktreeList } from "./git/worktree.ts";
 import { markGghCheckout } from "./git/provenance.ts";
 import { gh, parseGitHubRepositoryNameWithOwnerFromRemoteUrl, parseRepoFlag } from "./github/client.ts";
@@ -74,6 +74,7 @@ export async function checkoutPullRequestWorktree(number: number): Promise<void>
   const branch = `pr-${number}`;
   const path = join(cwd, ".worktrees", branch);
   if (existsSync(path)) throw new Error(`Refusing to replace existing directory '${path}'. Move or remove it before retrying.`);
+  if (await hasBranch(branch, cwd)) throw new Error(`Refusing to replace existing branch '${branch}'. Rename it before retrying.`);
   const snapshot = await resolveReview(number, cwd);
   await fetchReviewRevisions(snapshot, cwd);
   await run("git", ["-c", "core.hooksPath=", "worktree", "add", "-b", branch, "--", path, snapshot.headSha], { cwd });

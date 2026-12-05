@@ -83,11 +83,12 @@ describe("publication command integration", () => {
     expect(git(["rev-parse", "--abbrev-ref", "@{u}"], repo)).toBe("origin/main");
     expect(result.providerCalls).toHaveLength(0);
   });
-  test("user fast mode still requires a snapshot without a terminal", async () => {
+  test("user fast mode publishes without a terminal", async () => {
     const { root, repo, bare } = fixture();
     const result = await runFixture([], { root, cwd: repo, responses, config: { repo_create_confirm: false }, invoke: invoke(["repo", "create", "--json"], bare) });
-    expect(JSON.parse(result.stdout).status).toBe("needs_input");
-    expect(result.calls.some(args => args[0] === "repo" && args[1] === "create")).toBe(false);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout).status).toBe("succeeded");
+    expect(result.calls.some(args => args[0] === "repo" && args[1] === "create")).toBe(true);
   });
   test("resolves attachments and Markdown references from the invocation directory", async () => {
     const { root, repo, bare } = fixture(true);
