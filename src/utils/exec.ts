@@ -140,6 +140,17 @@ export function commandExists(command: string): boolean {
 }
 
 const GIT_REPO_OVERRIDE_KEYS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"] as const;
+
+export function scrubbedGitEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...base };
+  for (const key of GIT_REPO_OVERRIDE_KEYS) delete env[key];
+  return env;
+}
+
+export function inheritedGitOverrideEnv(): NodeJS.ProcessEnv | undefined {
+  const entries = GIT_REPO_OVERRIDE_KEYS.flatMap((k) => (process.env[k] === undefined ? [] : [[k, process.env[k]] as const]));
+  return entries.length ? Object.fromEntries(entries) : undefined;
+}
 const GIT_HARDENED_CONFIG: readonly [string, string][] = [
   ["maintenance.auto", "false"],
   ["gc.auto", "0"],
@@ -171,10 +182,7 @@ export async function run(command: string, args: string[], options: RunOptions =
   const inherit = options.stdio === "inherit" && !getFlags().json;
   const tee = inherit && options.teeStderr === true;
   const isGit = isGitCommand(command);
-  const inheritedEnv: NodeJS.ProcessEnv = { ...process.env };
-  if (isGit && options.cwd !== undefined) {
-    for (const key of GIT_REPO_OVERRIDE_KEYS) delete inheritedEnv[key];
-  }
+  const inheritedEnv: NodeJS.ProcessEnv = isGit && options.cwd !== undefined ? scrubbedGitEnv() : { ...process.env };
   if (options.env) {
     for (const [key, value] of Object.entries(options.env)) {
       if (value === undefined) delete inheritedEnv[key];

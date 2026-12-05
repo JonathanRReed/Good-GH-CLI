@@ -3,7 +3,7 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, 
 import { dirname, join } from "node:path";
 import { getRepoRoot, type CommitOptions } from "../git.ts";
 import { getFlags } from "../runtime.ts";
-import { run } from "../../utils/exec.ts";
+import { run, scrubbedGitEnv } from "../../utils/exec.ts";
 import { commitExpectedTree } from "./scoped-commit.ts";
 import type { ChangedFile } from "../../utils/diff.ts";
 import { getGitPath } from "./paths.ts";
@@ -131,7 +131,7 @@ export async function executeSplitCommits(
       version: 1, originalHead: snapshot.head, branch: snapshot.branch, stagedTree: snapshot.tree, completed,
     }, null, 2) + "\n", { mode: 0o600 });
     journal();
-    const env = { ...process.env, GIT_INDEX_FILE: join(checkpoint, "temporary-index") };
+    const env = { ...scrubbedGitEnv(), GIT_INDEX_FILE: join(checkpoint, "temporary-index") };
     const git = (args: string[], input?: string) => run("git", args, { cwd, env, input });
     await git(snapshot.head ? ["read-tree", snapshot.head] : ["read-tree", "--empty"]);
     const trees: string[] = [];

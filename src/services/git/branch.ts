@@ -12,8 +12,8 @@ export interface BranchInfo {
 }
 
 
-export async function getRepoRoot(cwd = process.cwd()): Promise<string> {
-  const { stdout } = await run("git", ["rev-parse", "--show-toplevel"], { cwd });
+export async function getRepoRoot(cwd = process.cwd(), env?: NodeJS.ProcessEnv): Promise<string> {
+  const { stdout } = await run("git", ["rev-parse", "--show-toplevel"], { cwd, env });
   // Git for Windows can expand an 8.3 path such as RUNNER~1 to its long form.
   // Canonicalising here keeps later containment and equality checks reliable.
   return realpathSync.native(stdout.trim());
@@ -40,12 +40,12 @@ export async function hasBranch(branch: string, cwd = process.cwd()): Promise<bo
 }
 
 
-export async function getCurrentBranch(cwd = process.cwd()): Promise<string> {
+export async function getCurrentBranch(cwd = process.cwd(), env?: NodeJS.ProcessEnv): Promise<string> {
   // `rev-parse --abbrev-ref HEAD` fails on an unborn branch (a fresh repo with no
   // commits), which would report the branch as "HEAD" and trip the detached-HEAD
   // guards. `branch --show-current` resolves it, and returns "" when detached.
   try {
-    const { stdout } = await run("git", ["branch", "--show-current"], { cwd });
+    const { stdout } = await run("git", ["branch", "--show-current"], { cwd, env });
     const name = stdout.trim();
     if (name) return name;
   } catch {
@@ -53,7 +53,7 @@ export async function getCurrentBranch(cwd = process.cwd()): Promise<string> {
   }
 
   try {
-    const { stdout } = await run("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd });
+    const { stdout } = await run("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd, env });
     return stdout.trim() || "HEAD";
   } catch {
     return "HEAD";
@@ -89,9 +89,9 @@ export async function listBranches(cwd = process.cwd()): Promise<BranchInfo[]> {
 }
 
 
-export async function isDetachedHead(cwd = process.cwd()): Promise<boolean> {
+export async function isDetachedHead(cwd = process.cwd(), env?: NodeJS.ProcessEnv): Promise<boolean> {
   try {
-    await run("git", ["symbolic-ref", "-q", "HEAD"], { cwd });
+    await run("git", ["symbolic-ref", "-q", "HEAD"], { cwd, env });
     return false;
   } catch {
     return true;

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import { realpathSync } from "node:fs";
+import { copyFileSync, realpathSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { killAllChildren, run } from "../src/utils/exec.ts";
 import { execGitWithRetry } from "../src/services/git/exec.ts";
+import { executeSnapshotCommit } from "../src/services/git/scoped-commit.ts";
+import { captureStagedSnapshot, executeSplitCommits } from "../src/services/git/split.ts";
 import { resetFlags, setFlags } from "../src/services/runtime.ts";
 
 interface ChildPids {
@@ -359,5 +361,102 @@ describe("subprocess hardening", () => {
       { cmd: "gh", gitPrompt: undefined, ghPrompt: "1", count: undefined },
       { cmd: "gh", gitPrompt: undefined, ghPrompt: "1", count: undefined },
     ]);
+  });
+
+  it("isolates scoped and split commits from inherited GIT_DIR and GIT_WORK_TREE pointing at another clone", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ggh-exec-two-clones-"));
+    try {
+      const setup = async (dir: string) => {
+        const repo = await initRepo(dir);
+        await run("git", ["config", "user.name", "Fixture"], { cwd: repo });
+        await run("git", ["config", "user.email", "fixture@example.invalid"], { cwd: repo });
+        await run("git", ["config", "commit.gpgsign", "false"], { cwd: repo });
+        writeFileSync(join(repo, "base.txt"), "base\n");
+        await run("git", ["add", "base.txt"], { cwd: repo });
+        await run("git", ["commit", "-q", "-m", "initial"], { cwd: repo });
+        return repo;
+      };
+      const repoA = await setup(join(root, "clone-a"));
+      const repoB = await setup(join(root, "clone-b"));
+      const headB = (await run("git", ["rev-parse", "HEAD"], { cwd: repoB })).stdout.trim();
+
+      writeFileSync(join(repoA, "scoped.txt"), "scoped\n");
+      await run("git", ["add", "scoped.txt"], { cwd: repoA });
+      const scopedSnapshot = await captureStagedSnapshot(repoA);
+
+      const poisoned = {
+        GIT_DIR: join(repoB, ".git"),
+        GIT_WORK_TREE: repoB,
+        GIT_INDEX_FILE: join(repoB, ".git", "index"),
+        GIT_COMMON_DIR: join(repoB, ".git"),
+      };
+      await withEnv(poisoned, async () => {
+        await executeSnapshotCommit(scopedSnapshot, "feat: scoped in A", "");
+      });
+      expect((await run("git", ["rev-parse", "HEAD"], { cwd: repoB })).stdout.trim()).toBe(headB);
+      expect((await run("git", ["log", "-1", "--format=%s"], { cwd: repoA })).stdout.trim()).toBe("feat: scoped in A");
+
+      writeFileSync(join(repoA, "one.txt"), "one\n");
+      writeFileSync(join(repoA, "two.txt"), "two\n");
+      await run("git", ["add", "one.txt", "two.txt"], { cwd: repoA });
+      const splitSnapshot = await captureStagedSnapshot(repoA);
+      await withEnv(poisoned, async () => {
+        await executeSplitCommits(splitSnapshot, [
+          { subject: "feat: split one", body: "", files: ["one.txt"] },
+          { subject: "feat: split two", body: "", files: ["two.txt"] },
+        ]);
+      });
+      expect((await run("git", ["rev-parse", "HEAD"], { cwd: repoB })).stdout.trim()).toBe(headB);
+      expect((await run("git", ["log", "-2", "--format=%s"], { cwd: repoA })).stdout.trim().split("\n")).toEqual([
+        "feat: split two",
+        "feat: split one",
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves inherited GIT_INDEX_FILE in ggh hook check", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ggh-exec-hook-index-"));
+    try {
+      const repo = await initRepo(join(root, "repo"));
+      await run("git", ["config", "user.name", "Fixture"], { cwd: repo });
+      await run("git", ["config", "user.email", "fixture@example.invalid"], { cwd: repo });
+      await run("git", ["config", "commit.gpgsign", "false"], { cwd: repo });
+      writeFileSync(join(repo, "clean.ts"), "export const ok = 1;\n");
+      await run("git", ["add", "clean.ts"], { cwd: repo });
+      await run("git", ["commit", "-q", "-m", "initial"], { cwd: repo });
+
+      const altIndex = join(root, "alt.index");
+      copyFileSync(join(repo, ".git", "index"), altIndex);
+      writeFileSync(join(repo, "bad.ts"), "debugger;\n");
+      await run("git", ["add", "bad.ts"], { cwd: repo, env: { GIT_INDEX_FILE: altIndex } });
+      expect((await run("git", ["diff", "--cached"], { cwd: repo })).stdout).toBe("");
+
+      const cliBin = join(import.meta.dir, "..", "bin", "ggh.ts");
+      const failed = await run(process.execPath, ["run", cliBin, "hook", "check", "--json"], {
+        cwd: repo,
+        env: { GIT_INDEX_FILE: altIndex, GIT_DIR: join(repo, ".git") },
+        reject: false,
+      });
+      expect(failed.exitCode).toBe(1);
+      const parsed = JSON.parse(failed.stdout) as { ok: boolean; issues: Array<{ message: string }> };
+      expect(parsed.ok).toBe(false);
+      expect(parsed.issues.some((issue) => /debugger/i.test(issue.message))).toBe(true);
+
+      const cleanIndex = join(root, "clean.index");
+      copyFileSync(join(repo, ".git", "index"), cleanIndex);
+      writeFileSync(join(repo, "good.ts"), "export const good = 2;\n");
+      await run("git", ["add", "good.ts"], { cwd: repo, env: { GIT_INDEX_FILE: cleanIndex } });
+      const passed = await run(process.execPath, ["run", cliBin, "hook", "check", "--json"], {
+        cwd: repo,
+        env: { GIT_INDEX_FILE: cleanIndex, GIT_DIR: join(repo, ".git") },
+        reject: false,
+      });
+      expect(passed.exitCode, passed.stderr).toBe(0);
+      expect(JSON.parse(passed.stdout)).toMatchObject({ ok: true, issues: [] });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
