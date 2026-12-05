@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { rmSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot, runFixture } from "./cli-fixture.ts";
+import { approvedPublicationArgs } from "./publication-fixture.ts";
 
 const root = fixtureRoot("ggh-json-contract-");
 const repo = join(root, "repo");
@@ -51,12 +52,13 @@ describe("command JSON contracts", () => {
   });
 
   it("returns the created repository URL as JSON", async () => {
-    const result = await runFixture(["repo", "create", "demo", "--private", "-y", "--json"], {
+    const run = (args: string[]) => runFixture(args, {
       root, responses: [
         { prefix: ["api", "repos/fixture/demo"], stderr: "HTTP 404: Not Found", exitCode: 1 },
         { prefix: ["repo", "create"], stdout: "https://github.com/fixture/demo\n" },
       ],
     });
+    const result = await run(await approvedPublicationArgs(["repo", "create", "demo", "--private", "--json"], run));
     expect(result.exitCode).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({ name: "demo", visibility: "private", url: "https://github.com/fixture/demo" });
     expect(result.calls.filter(args => args[0] === "repo" && args[1] === "create")).toHaveLength(1);

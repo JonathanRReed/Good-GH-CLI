@@ -59,7 +59,7 @@ for (const [state, outcome] of [
       {prefix:["pr","view","42"],stdout:JSON.stringify(detail)},
       {prefix:["pr","merge","42"]},
     ] });
-    expect(result.exitCode).toBe(0);
+    expect(result.exitCode).toBe(outcome === "unknown" ? 1 : 0);
     expect(JSON.parse(result.stdout).outcome).toBe(outcome);
   });
 }
@@ -176,13 +176,18 @@ it("cleans up only after a confirmed merge, including immediate --auto merges", 
 });
 
 it("keeps branches and reports unknown when post-merge reads fail", async () => {
-  const result = await runFixture(["pr", "merge", "42", "--squash", "--yes", "--json"], {root,cwd:repo,responses:[
+  const result = await runFixture(["pr", "merge", "42", "--squash", "--yes", "--agent"], {root,cwd:repo,responses:[
     {prefix:["pr","view","42","--json","state,mergedAt,autoMergeRequest,mergeStateStatus"],stderr:"network unavailable",exitCode:1},
     {prefix:["pr","view","42"],stdout:JSON.stringify(detail)},
     {prefix:["pr","merge","42"]},
   ]});
-  expect(result.exitCode).toBe(0);
-  expect(JSON.parse(result.stdout).outcome).toBe("unknown");
+  expect(result.exitCode).toBe(1);
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    status: "failed",
+    result: { outcome: "unknown" },
+    error: { code: "outcome_uncertain", retryability: "after_inspection" },
+    effects: { completed: [], pending: [], uncertain: ["merge_pull_request"] },
+  });
   expect(result.calls.some(call => call.includes("--delete-branch"))).toBe(false);
 });
 

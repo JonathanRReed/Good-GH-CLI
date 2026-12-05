@@ -17,7 +17,7 @@ This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Classify failed `checks` and `pr diff` reads instead of returning exit 0 with
   empty results, keep zero-check and pending PRs distinct from all-passed
   (including queued or awaiting-approval workflow runs), refuse `checks --watch`
-  with `--json`/`--agent`, and allow `checks -R owner/repo` without a local
+  with `--json`/`--agent`, and allow `checks <pr-number> -R owner/repo` without a local
   checkout.
 - Query `mergeStateStatus` in `inbox` so `BLOCKED`, `BEHIND`, `DIRTY`, and
   `UNKNOWN` PRs are not reported as ready to merge, and include the auth
@@ -28,6 +28,11 @@ This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `gc.auto=0` via `GIT_CONFIG_COUNT`, and set `GIT_TERMINAL_PROMPT=0` and
   `GH_PROMPT_DISABLED=1` in non-interactive runs.
 - Bound `getStackGraph` `git rev-list` fan-out to at most 8 concurrent workers.
+- Require an exact `--approve-plan` snapshot in agent mode for `pr create`, `repo create`, and `commit --pr`. In agent mode, create the commit locally before approving `commit --pr`.
+- Report unconfirmed PR merges and native stack registration as uncertain. Stack retries keep the PRs already opened.
+- Honor dry-run in the PR checkout menu. PR worktrees use the target repository's exact PR head and preserve existing branches.
+- Reject invalid Actions run IDs before authentication. Read runs with `-R` outside a checkout.
+- Require an explicit push destination when the upstream branch has a different name.
 
 ## 0.7.0-beta.1 - 2026-12-02
 

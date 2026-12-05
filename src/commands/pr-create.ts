@@ -47,13 +47,13 @@ export async function openPullRequest(options: PrCreateOptions): Promise<void> {
   if (options.web && options.attachments?.length) { fail("Attachments need direct creation. Omit --web."); return; }
   if (typeof options.editor === "string" && (options.title !== undefined || options.body !== undefined || options.bodyFile !== undefined)) { fail("Choose --editor FILE or explicit title/body options."); return; }
   if (options.editor !== undefined && !getFlags().dryRun && (isNonInteractive() || getFlags().json || getFlags().agent)) {
-    const message = "The editor needs an interactive terminal. Run ggh pr create --editor in a terminal, or pass --title and --body-file with --yes.";
+    const message = "The editor needs an interactive terminal. Run ggh pr create --editor in a terminal, or preview --title and --body-file with --dry-run and supply --approve-plan.";
     fail(message, { code: "missing_input", requiredInputs: [{ name: "--title", description: message }, { name: "body", alternatives: ["--body", "--body-file"], description: message }] }); jsonOut({ status: "needs_input", message }); return;
   }
   let editorSession: PrDraftSession | undefined;
   try {
     let prepared = await preparePublication({ kind: "pr", base: options.base, name: options.repoName, remote: options.remote });
-    if (prepared.status === "needs_input" && prepared.required === "base" && !isNonInteractive()) {
+    if (prepared.status === "needs_input" && prepared.required === "base" && !getFlags().dryRun && !isNonInteractive()) {
       const base = await promptInput({ message: prepared.message + " Base branch:" });
       if (!base) { p.cancel("Cancelled."); return; }
       prepared = await preparePublication({ kind: "pr", base, name: options.repoName, remote: options.remote });
@@ -83,7 +83,7 @@ export async function openPullRequest(options: PrCreateOptions): Promise<void> {
     ]);
     let title = options.title;
     let body = options.bodyFile === undefined ? options.body : await readAttachmentBodyFile(options.bodyFile);
-    if (typeof options.editor !== "string" && (title === undefined || body === undefined) && !getFlags().aiDisabled && !getFlags().dryRun) {
+    if (typeof options.editor !== "string" && (title === undefined || body === undefined) && !getFlags().aiDisabled && !getFlags().dryRun && !options.approvePlan && !isNonInteractive()) {
       const spinner = p.spinner(); spinner.start("Writing the pull request with AI...");
       try {
         const { result, providerName, model } = await generatePrWithFallback({ branch: plan.head, baseBranch: plan.base, diff: sanitizeDiffForAI(diff).diff, diffStat, commitSummary: commits.join("\n"), template: template ?? undefined, issue: options.issue }, undefined, (failure: AIAttemptFailure, next?: AIAttempt) => spinner.message(formatAIFallback(failure, next)));
@@ -108,7 +108,7 @@ export async function openPullRequest(options: PrCreateOptions): Promise<void> {
     }
     const content = { title, body, draft: options.draft, web: options.web, attachments: options.attachments };
     const snapshotId = await publicationSnapshot(plan, content);
-    assertPublicationApproval(options.approvePlan, snapshotId);
+    assertPublicationApproval(options.approvePlan, snapshotId, !getFlags().dryRun && getFlags().agent);
     p.note(`${plan.host}/${plan.target} (${plan.visibility})\n${plan.remote}: ${plan.remoteUrl}${plan.pushUrl !== plan.remoteUrl ? `\npush: ${plan.pushUrl}` : ""}\n${plan.base} ${plan.baseTip.slice(0, 12)} ← ${plan.head} ${plan.headTip.slice(0, 12)}\n${steps.join(" → ")}\n${options.draft ? "Draft pull request" : "Ready for review"} · ${options.web ? "Open browser create page" : "Create pull request directly"}\n\n${title}\n${body}`, "Publication plan");
     if (dryRun(`publish ${plan.target}: ${steps.join(", ")}${options.attachments?.length ? `; attach ${options.attachments.join(", ")}` : ""}`)) {
       jsonOut({ status: "planned", snapshotId, plan, target: plan.target, host: plan.host, base: plan.base, head: plan.head, title, body, steps, attachments: options.attachments ?? [], ...(options.editor !== undefined ? { editorRun: false, snapshotProvisional: true } : {}) });
@@ -132,8 +132,8 @@ export async function openPullRequest(options: PrCreateOptions): Promise<void> {
   } catch (error) {
         if (error instanceof PrDraftEditorError && error.retainedPath) reportRetainedDraft(error.retainedPath, options);
         else if (editorSession) reportRetainedDraft(editorSession.path, options);
-        if (error instanceof PublicationApprovalError) recordCommandIssue(error.issue);
-        failFromGitHub(error);
+        if (error instanceof PublicationApprovalError) fail(error.message, error.issue);
+        else failFromGitHub(error);
       }
 }
 

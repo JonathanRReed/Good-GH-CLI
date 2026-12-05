@@ -63,7 +63,6 @@ import { execGitWithRetry } from "./git/exec.ts";
 import {
   getCommitCount,
   getCurrentBranch,
-  getRemotes,
   getRepoRoot,
   isDetachedHead,
 } from "./git/branch.ts";
@@ -138,21 +137,6 @@ export async function renameBranch(
   if (mergeBase) {
     await setBranchMergeBase(newName, mergeBase, cwd);
   }
-}
-
-
-export async function fetchPullRequestBranch(
-  prNumber: number,
-  localBranch: string,
-  cwd = process.cwd(),
-): Promise<void> {
-  const remotes = await getRemotes(cwd);
-  const remote = remotes.includes("origin") ? "origin" : remotes[0] || "origin";
-  await run(
-    "git",
-    ["fetch", "--quiet", "--no-tags", remote, `+refs/pull/${prNumber}/head:refs/heads/${localBranch}`],
-    { cwd },
-  );
 }
 
 

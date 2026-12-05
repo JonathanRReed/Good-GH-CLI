@@ -13,7 +13,8 @@ import {
   viewPullRequestInBrowser,
   type PullRequestDetail,
 } from "../services/github.ts";
-import { detectDefaultBranch, fetchPullRequestBranch, requireGitRepo, checkoutForReview } from "../services/git.ts";
+import { detectDefaultBranch, requireGitRepo } from "../services/git.ts";
+import { checkoutPullRequestWorktree } from "../services/review.ts";
 import { registerPrCreateCommand } from "./pr-create.ts";
 import { registerPrLifecycleCommands } from "./pr-lifecycle.ts";
 import { registerPrReviewCommand } from "./pr-review.ts";
@@ -111,8 +112,7 @@ export function registerPrCommand(program: Command): void {
           const s = p.spinner();
           s.start(`Setting up isolated worktree for PR #${num}...`);
           try {
-            await fetchPullRequestBranch(num, branchName);
-            await checkoutForReview(branchName, worktreePath);
+            await checkoutPullRequestWorktree(num);
             s.stop(pc.green(`PR #${num} checked out to isolated worktree at ${pc.bold(pc.cyan(worktreePath))}!`));
             if (jsonOut({ action: "worktree", number: num, branch: branchName, path: worktreePath })) return;
             p.log.info(`Run ${pc.bold(pc.cyan(`cd ${worktreePath}`))} to start working.`);
@@ -382,13 +382,12 @@ export function registerPrCommand(program: Command): void {
     }
 
     if (action === "worktree") {
-      const branchName = `pr-${num}`;
       const worktreePath = `.worktrees/pr-${num}`;
+      if (dryRun(`checkout PR #${num} into worktree ${worktreePath}`) || !(await requireGitRepo())) return;
       const wtSpinner = p.spinner();
       wtSpinner.start(`Creating isolated worktree for PR #${num}...`);
       try {
-        await fetchPullRequestBranch(num, branchName);
-        await checkoutForReview(branchName, worktreePath);
+        await checkoutPullRequestWorktree(num);
         wtSpinner.stop(pc.green(`PR #${num} ready at ${pc.bold(pc.cyan(worktreePath))}!`));
         p.log.info(`Run ${pc.bold(pc.cyan(`cd ${worktreePath}`))} to review or build.`);
       } catch (err) {
@@ -396,6 +395,7 @@ export function registerPrCommand(program: Command): void {
         failFromGitHub(err);
       }
     } else if (action === "checkout") {
+      if (dryRun(`checkout PR #${num}`) || !(await requireGitRepo())) return;
       const checkoutSpinner = p.spinner();
       checkoutSpinner.start(`Checking out PR #${num}...`);
       try {

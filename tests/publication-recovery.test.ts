@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync 
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { fixtureRoot, runFixture, type FixtureResponse } from "./cli-fixture.ts";
+import { approvedPublicationArgs } from "./publication-fixture.ts";
 import { readOperation } from "../src/services/operations.ts";
 
 const roots: string[] = [];
@@ -41,6 +42,11 @@ function responses(succeed: boolean, repositoryExists = false): FixtureResponse[
     succeed ? { prefix: ["pr", "create"], stdout: "https://github.com/fixture/project/pull/7\n" } : { prefix: ["pr", "create"], stderr: "HTTP 503: temporary failure", exitCode: 1 },
   ];
 }
+
+async function publish(root: string, repo: string, bare: string, args: string[], responses: FixtureResponse[]) {
+  const run = (args: string[]) => runFixture([], { root, cwd: repo, responses, invoke: invoke(args, bare) });
+  return run(await approvedPublicationArgs([...args, "--agent"], run));
+}
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 describe("publication recovery", () => {
@@ -49,7 +55,7 @@ describe("publication recovery", () => {
     const head = git(["rev-parse", "HEAD"], repo);
     const limited = responses(false);
     limited[limited.length - 1] = { prefix: ["pr", "create"], stderr: "HTTP 429: API rate limit exceeded", exitCode: 1 };
-    const first = await runFixture([], { root, cwd: repo, responses: limited, invoke: invoke(["pr", "create", "--title", "title", "--body", "body", "--yes", "--agent"], bare) });
+    const first = await publish(root, repo, bare, ["pr", "create", "--title", "title", "--body", "body"], limited);
     const report = JSON.parse(first.stdout);
     expect(report.status).toBe("partially_completed");
     expect(report.operationId).toMatch(/^[0-9a-f-]{36}$/i);
@@ -66,7 +72,7 @@ describe("publication recovery", () => {
     const head = git(["rev-parse", "HEAD"], repo);
     const lost = responses(false);
     lost[lost.length - 1] = { prefix: ["pr", "create"], stderr: "connection reset while reading response", exitCode: 1 };
-    const first = await runFixture([], { root, cwd: repo, responses: lost, invoke: invoke(["pr", "create", "--title", "title", "--body", "body", "--yes", "--agent"], bare) });
+    const first = await publish(root, repo, bare, ["pr", "create", "--title", "title", "--body", "body"], lost);
     const report = JSON.parse(first.stdout);
     expect(report.status).toBe("partially_completed");
     expect(first.calls.filter(call => call[0] === "pr" && call[1] === "create")).toHaveLength(1);
@@ -112,8 +118,8 @@ describe("publication recovery", () => {
 
   test("requires content resupply and resumes confirmed pushes without replaying commits", async () => {
     const { root, repo, bare } = fixture();
-    const args = ["pr", "create", "--draft", "--title", "PRIVATE_TITLE_CANARY", "--body", "PRIVATE_BODY_CANARY", "--yes", "--agent"];
-    const first = await runFixture([], { root, cwd: repo, responses: responses(false), invoke: invoke(args, bare) });
+    const args = ["pr", "create", "--draft", "--title", "PRIVATE_TITLE_CANARY", "--body", "PRIVATE_BODY_CANARY"];
+    const first = await publish(root, repo, bare, args, responses(false));
     const report = JSON.parse(first.stdout);
     expect(report.status).toBe("partially_completed");
     const id = report.operationId;
@@ -146,7 +152,7 @@ describe("publication recovery", () => {
 
   test("refuses a changed head before replaying any publication effects", async () => {
     const { root, repo, bare } = fixture();
-    const first = await runFixture([], { root, cwd: repo, responses: responses(false), invoke: invoke(["pr", "create", "--title", "title", "--body", "body", "--yes", "--agent"], bare) });
+    const first = await publish(root, repo, bare, ["pr", "create", "--title", "title", "--body", "body"], responses(false));
     const id = JSON.parse(first.stdout).operationId;
     const recordPath = join(repo, ".git", "ggh-operations", `${id}.json`);
     const before = readFileSync(recordPath, "utf8");
@@ -162,7 +168,7 @@ describe("publication recovery", () => {
 
   test("preserves browser and draft intent instead of creating a ready PR", async () => {
     const { root, repo, bare } = fixture();
-    const first = await runFixture([], { root, cwd: repo, responses: responses(false), invoke: invoke(["pr", "create", "--web", "--draft", "--title", "title", "--body", "body", "--yes", "--agent"], bare) });
+    const first = await publish(root, repo, bare, ["pr", "create", "--web", "--draft", "--title", "title", "--body", "body"], responses(false));
     const report = JSON.parse(first.stdout);
     expect(report.status).toBe("partially_completed");
     const id = report.operationId;
@@ -181,7 +187,7 @@ describe("publication recovery", () => {
     const { root, repo, bare } = fixture();
     const hook = join(bare, "hooks", "pre-receive");
     writeFileSync(hook, "#!/bin/sh\nexit 1\n"); chmodSync(hook, 0o700);
-    const first = await runFixture([], { root, cwd: repo, responses: responses(true), invoke: invoke(["repo", "create", "--description", "PRIVATE_DESCRIPTION_CANARY", "--yes", "--agent"], bare) });
+    const first = await publish(root, repo, bare, ["repo", "create", "--description", "PRIVATE_DESCRIPTION_CANARY"], responses(true));
     const report = JSON.parse(first.stdout);
     expect(report.status).toBe("partially_completed");
     const id = report.operationId;
