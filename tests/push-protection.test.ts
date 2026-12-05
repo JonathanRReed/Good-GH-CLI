@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { fixtureRoot, runFixture } from "./cli-fixture.ts";
+import { approvedPublicationArgs } from "./publication-fixture.ts";
 import { agentEnvelope } from "../src/services/agent-contract.ts";
 import { isPushProtectionRejection, parsePushProtection } from "../src/services/git/push-protection.ts";
 import type { OperationRecord } from "../src/services/operations.ts";
@@ -261,13 +262,14 @@ describe("push protection through ggh commands", () => {
     git(["commit", "-m", "add settings"], repo);
     const before = attempts();
 
-    const result = await runFixture(["pr", "create", "--base", "main", "--title", "Add settings", "--body", "Body", "--yes", "--no-ai", "--agent"], {
+    const run = (args: string[]) => runFixture(args, {
       root, cwd: repo,
       responses: [
         { prefix: ["api", "repos/fixture/project"], stdout: '{"html_url":"https://github.com/fixture/project","private":true,"visibility":"private"}' },
         { prefix: ["pr", "list"], stdout: "[]" },
       ],
     });
+    const result = await run(await approvedPublicationArgs(["pr", "create", "--base", "main", "--title", "Add settings", "--body", "Body", "--no-ai", "--agent"], run));
 
     expect(result.exitCode).toBe(1);
     expect(attempts() - before).toBe(1);

@@ -74,6 +74,14 @@ test("repo approval mismatch blocks creation and an exact snapshot confirms with
   const preview = await runFixture([], { root, cwd: repo, responses, invoke: invoke([...args, "--dry-run"]) });
   const snapshotId = JSON.parse(preview.stdout).snapshotId;
   expect(snapshotId).toMatch(/^[a-f0-9]{64}$/);
+  for (const flags of [["--yes", "--agent"], ["--no-confirm", "--no-input"]]) {
+    const refused = await runFixture([], { root, cwd: repo, responses, invoke: invoke([...args, ...flags]) });
+    expect(refused.exitCode).toBe(1);
+    expect(refused.calls.some(args => args[1] === "create")).toBe(false);
+    const value = JSON.parse(refused.stdout);
+    expect(value.status).toBe("needs_input");
+    if (flags.includes("--agent")) expect(value).toMatchObject({ error: { code: "confirmation_required" }, requiredInputs: [{ name: "--approve-plan" }], effects: { completed: [], pending: [], uncertain: [] } });
+  }
   const mismatch = await runFixture([], { root, cwd: repo, responses, invoke: invoke([...args, "--approve-plan", "0".repeat(64), "--agent"]) });
   expect(mismatch.exitCode).toBe(1); expect(mismatch.calls.some(args => args[1] === "create")).toBe(false);
   expect(JSON.parse(mismatch.stdout)).toMatchObject({ status: "needs_input", error: { code: "confirmation_required" }, requiredInputs: [{ name: "--approve-plan" }] });
@@ -89,6 +97,10 @@ test("PR snapshot approval binds the supplied body before any creation", async (
   const preview = await runFixture([], { root, cwd: repo, responses, invoke: invoke([...args, "--dry-run"]) });
   const snapshotId = JSON.parse(preview.stdout).snapshotId;
   expect(snapshotId).toMatch(/^[a-f0-9]{64}$/);
+  const refused = await runFixture([], { root, cwd: repo, responses, invoke: invoke([...args, "--yes", "--agent"]) });
+  expect(refused.exitCode).toBe(1);
+  expect(refused.calls.some(args => args[1] === "create")).toBe(false);
+  expect(JSON.parse(refused.stdout)).toMatchObject({ status: "needs_input", error: { code: "confirmation_required" }, requiredInputs: [{ name: "--approve-plan" }], effects: { completed: [], pending: [], uncertain: [] } });
   const changed = [...args]; changed[changed.indexOf("Body")] = "Changed";
   const mismatch = await runFixture([], { root, cwd: repo, responses, invoke: invoke([...changed, "--approve-plan", snapshotId]) });
   expect(mismatch.exitCode).toBe(1); expect(mismatch.calls.some(args => args[1] === "create")).toBe(false); expect(git(["remote"], repo)).toBe("");

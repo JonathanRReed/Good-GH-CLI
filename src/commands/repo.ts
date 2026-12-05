@@ -14,7 +14,7 @@ import {
 import { preparePublication, executePublication, publicationRequiredInput } from "../services/publication.ts";
 import { getConfig } from "../services/config.ts";
 import { isGitRepo } from "../services/git.ts";
-import { isNonInteractive, recordCommandIssue } from "../services/runtime.ts";
+import { getFlags, isNonInteractive, recordCommandIssue } from "../services/runtime.ts";
 import { invalidateCache } from "../services/cache.ts";
 import { dryRun } from "../utils/flags.ts";
 import { fail, failFromGitHub, failPublication, header, p, pc, promptInput, jsonOut, confirmOrAbort } from "../utils/ui.ts";
@@ -153,7 +153,7 @@ export function registerRepoCommand(program: Command): void {
           ...(options?.push === undefined ? {} : { push: options.push }),
         };
         let prepared = await preparePublication(request);
-        if (prepared.status === "needs_input" && prepared.required === "name" && !isNonInteractive()) {
+        if (prepared.status === "needs_input" && prepared.required === "name" && !getFlags().dryRun && !isNonInteractive()) {
           const typed = await promptInput({ message: "Repository name:", validate: value => value.trim() ? undefined : "Name required" });
           if (!typed) { p.cancel("Cancelled."); return; }
           prepared = await preparePublication({ ...request, name: typed });
@@ -166,7 +166,7 @@ export function registerRepoCommand(program: Command): void {
         }
         const plan = prepared.plan;
         const snapshotId = await publicationSnapshot(plan);
-        assertPublicationApproval(options?.approvePlan, snapshotId);
+        assertPublicationApproval(options?.approvePlan, snapshotId, !getFlags().dryRun && isNonInteractive());
         p.note(`${plan.host}/${plan.target} (${plan.visibility})\n${plan.remote}: ${plan.remoteUrl}${plan.pushUrl !== plan.remoteUrl ? `\npush: ${plan.pushUrl}` : ""}\n${plan.steps.join(" → ")}\n${plan.root ?? "Remote repository only"}${plan.headTip ? `\n${plan.head} ${plan.headTip.slice(0, 12)}` : ""}`, "Publication plan");
         if (dryRun(`publish ${plan.target}: ${plan.steps.join(", ")}`)) { jsonOut({ status: "planned", snapshotId, plan }); return; }
         const confirmSetting = options?.confirm ?? getConfig().repo_create_confirm;
@@ -178,8 +178,8 @@ export function registerRepoCommand(program: Command): void {
         if (result.status === "succeeded") p.outro("Repository ready.");
         else p.log.info(`Completed: ${result.completed.join(", ") || "none"}. Remaining: ${result.remaining.join(", ") || "none"}. Inspect the target before retrying.`);
       } catch (error) {
-        if (error instanceof PublicationApprovalError) recordCommandIssue(error.issue);
-        failFromGitHub(error);
+        if (error instanceof PublicationApprovalError) fail(error.message, error.issue);
+        else failFromGitHub(error);
       }
     });
 

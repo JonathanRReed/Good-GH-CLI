@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { fixtureRoot, runFixture, type FixtureResponse } from "./cli-fixture.ts";
+import { approvedPublicationArgs } from "./publication-fixture.ts";
 
 const roots: string[] = [];
 const entry = join(import.meta.dir, "../src/index.ts");
@@ -75,17 +76,16 @@ describe("publication command integration", () => {
   test("honors user fast mode and pushes the inferred root with tracking", async () => {
     const { root, repo, bare } = fixture();
     const nested = join(repo, "nested"); mkdirSync(nested);
-    const result = await runFixture([], { root, cwd: nested, responses, config: { repo_create_confirm: false }, invoke: invoke(["repo", "create", "--json"], bare) });
+    const result = await runFixture([], { root, cwd: nested, responses, config: { repo_create_confirm: false }, invoke: "Object.defineProperty(process.stdin,'isTTY',{value:true});" + invoke(["repo", "create"], bare) });
     expect(result.exitCode).toBe(0);
-    expect(JSON.parse(result.stdout)).toMatchObject({ status: "succeeded", target: "fixture/project", visibility: "private" });
     expect(result.calls.find(args => args[0] === "repo" && args[1] === "create")).toContain("--private");
     expect(git(["--git-dir", bare, "rev-parse", "refs/heads/main"], root)).toBe(git(["rev-parse", "HEAD"], repo));
     expect(git(["rev-parse", "--abbrev-ref", "@{u}"], repo)).toBe("origin/main");
     expect(result.providerCalls).toHaveLength(0);
   });
-  test("explicit confirm overrides user fast mode", async () => {
+  test("user fast mode still requires a snapshot without a terminal", async () => {
     const { root, repo, bare } = fixture();
-    const result = await runFixture([], { root, cwd: repo, responses, config: { repo_create_confirm: false }, invoke: invoke(["repo", "create", "--confirm", "--json"], bare) });
+    const result = await runFixture([], { root, cwd: repo, responses, config: { repo_create_confirm: false }, invoke: invoke(["repo", "create", "--json"], bare) });
     expect(JSON.parse(result.stdout).status).toBe("needs_input");
     expect(result.calls.some(args => args[0] === "repo" && args[1] === "create")).toBe(false);
   });
@@ -96,7 +96,8 @@ describe("publication command integration", () => {
     const cwdTrace = join(root, "github-cwd.txt");
     const body = "![Proof](./proof.png)";
     const observeCwd = `const spawnBefore=Bun.spawn.bind(Bun);Bun.spawn=(args,options)=>{if(args[0]==='gh'&&args[1]==='pr'&&args[2]==='create'&&!args.includes('--help'))appendFileSync(${JSON.stringify(cwdTrace)},options.cwd);return spawnBefore(args,options);};`;
-    const result = await runFixture([], { root, cwd: nested, responses: [{ prefix: ["pr", "create", "--help"], stdout: "--attach <file>" }, ...responses], invoke: observeCwd + invoke(["pr", "create", "--attach", "proof.png", "--body", body, "-y", "--json"], bare) });
+    const run = (args: string[]) => runFixture([], { root, cwd: nested, responses: [{ prefix: ["pr", "create", "--help"], stdout: "--attach <file>" }, ...responses], invoke: observeCwd + invoke(args, bare) });
+    const result = await run(await approvedPublicationArgs(["pr", "create", "--attach", "proof.png", "--body", body, "--json"], run));
     expect(result.exitCode).toBe(0);
     expect(readFileSync(cwdTrace, "utf8")).toBe(nested);
     const create = result.calls.find(args => args[0] === "pr" && args[1] === "create" && !args.includes("--help"));
@@ -107,7 +108,8 @@ describe("publication command integration", () => {
   test("bootstraps a PR once and journals metadata without its body", async () => {
     const { root, repo, bare } = fixture(true);
     const body = "private PR body marker";
-    const result = await runFixture([], { root, cwd: repo, responses, invoke: invoke(["pr", "create", "-t", "Feature title", "-b", body, "-y", "--json"], bare) });
+    const run = (args: string[]) => runFixture([], { root, cwd: repo, responses, invoke: invoke(args, bare) });
+    const result = await run(await approvedPublicationArgs(["pr", "create", "-t", "Feature title", "-b", body, "--json"], run));
     expect(result.exitCode).toBe(0);
     const report = JSON.parse(result.stdout);
     expect(report).toMatchObject({ status: "succeeded", base: "main", head: "feature", url: "https://github.com/fixture/project/pull/7", operationId: expect.any(String) });
@@ -135,14 +137,15 @@ describe("publication command integration", () => {
   });
   test("keeps publication resources in records during a manual run", async () => {
     const { root, repo, bare } = fixture(true);
-    const result = await runFixture([], { root, cwd: repo, responses, invoke: invoke(["pr", "create", "-y"], bare) });
+    const result = await runFixture([], { root, cwd: repo, responses, invoke: "Object.defineProperty(process.stdin,'isTTY',{value:true});" + invoke(["pr", "create", "-y", "--no-ai"], bare) });
     expect(result.exitCode).toBe(0);
     expect(JSON.parse(records(repo)[0]!)).toMatchObject({ status: { state: "succeeded" }, resources: ["https://github.com/fixture/project/pull/7"] });
   });
   test("reports opening a create page without claiming a PR was created", async () => {
     const { root, repo, bare } = fixture(true);
     const webResponses = responses.map(response => response.prefix.join(" ") === "pr create" ? { ...response, stdout: "" } : response);
-    const result = await runFixture([], { root, cwd: repo, responses: webResponses, invoke: invoke(["pr", "create", "--web", "-y", "--json"], bare) });
+    const run = (args: string[]) => runFixture([], { root, cwd: repo, responses: webResponses, invoke: invoke(args, bare) });
+    const result = await run(await approvedPublicationArgs(["pr", "create", "--web", "--json"], run));
     expect(result.exitCode).toBe(0);
     const report = JSON.parse(result.stdout);
     expect(report.action).toBe("open_create_page");
@@ -154,7 +157,7 @@ describe("publication command integration", () => {
   test("reports durable completed steps when interrupted during PR creation", async () => {
     const { root, repo, bare } = fixture(true);
     const bin = join(import.meta.dir, "../bin/ggh.ts");
-    const args = ["pr", "create", "-y", "--json"];
+    const args = await approvedPublicationArgs(["pr", "create", "--json"], args => runFixture([], { root, cwd: repo, responses, invoke: invoke(args, bare) }));
     const signalInvoke = `const {run}=await import(${JSON.stringify(execPath)}); await run('git',['config','--global',${JSON.stringify(`url.${pathToFileURL(bare).href}.insteadOf`)},'https://github.com/fixture/project.git']); const priorSpawn=Bun.spawn.bind(Bun); Bun.spawn=(args,options)=>{const child=priorSpawn(args,options);if(args[0]==='gh'&&args[1]==='pr'&&args[2]==='create'){setTimeout(()=>process.emit('SIGINT','SIGINT'),20);return {...child,pid:2147483647,exited:new Promise(()=>{})};}return child;}; process.argv=['bun','ggh',...${JSON.stringify(args)}];await import(${JSON.stringify(bin)});`;
     const result = await runFixture([], { root, cwd: repo, responses, invoke: signalInvoke });
     expect(result.exitCode).toBe(130);

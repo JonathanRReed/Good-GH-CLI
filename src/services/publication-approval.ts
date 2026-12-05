@@ -69,14 +69,17 @@ export function issuePlanSnapshot(input: IssuePlanSnapshotInput): string {
 
 export class PublicationApprovalError extends Error {
   readonly issue: CommandIssue;
-  constructor() {
-    super("Publication snapshot does not match --approve-plan. Review a fresh --dry-run plan and approve its snapshotId.");
+  constructor(message = "Publication snapshot does not match --approve-plan. Review a fresh --dry-run plan and approve its snapshotId.") {
+    super(message);
     this.name = "PublicationApprovalError";
     this.issue = { status: "needs_input", code: "confirmation_required", message: this.message, requiredInputs: [{ name: "--approve-plan", description: "Review a fresh dry-run and supply its snapshotId." }] };
   }
 }
 
-export function assertPublicationApproval(provided: string | undefined, snapshotId: string): void {
+export function assertPublicationApproval(provided: string | undefined, snapshotId: string, required = false): void {
+  if (required && provided === undefined) {
+    throw new PublicationApprovalError("Publication requires --approve-plan <snapshotId> without interactive input. Review a fresh --dry-run plan first.");
+  }
   if (provided !== undefined && (!/^[a-f0-9]{64}$/.test(provided) || provided !== snapshotId)) {
     throw new PublicationApprovalError();
   }

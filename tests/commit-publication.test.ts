@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { fixtureRoot, runFixture } from "./cli-fixture.ts";
+import { approvedPublicationArgs } from "./publication-fixture.ts";
 
 const roots: string[] = [];
 
@@ -119,7 +120,7 @@ describe("commit publication", () => {
     });
   });
 
-  test("creates the requested branch, pushes it to a local remote, and opens a PR", async () => {
+  test("an interactive commit creates the requested branch, pushes it, and opens a PR", async () => {
     const root = tempRoot();
     const { repo, baseTip } = makeRepository(root);
     const bare = join(root, "remote.git");
@@ -139,8 +140,7 @@ describe("commit publication", () => {
     git(["push", "origin", "main"], repo);
     writeFileSync(join(repo, "feature.txt"), "feature\n");
 
-    const result = await runFixture(
-      [
+    const args = [
         "commit",
         "--all",
         "--message",
@@ -153,11 +153,13 @@ describe("commit publication", () => {
         "--yes",
         "--no-ai",
         "--no-verify",
-        "--json",
-      ],
+    ];
+    const result = await runFixture(
+      [],
       {
         root,
         cwd: repo,
+        invoke: `Object.defineProperty(process.stdin,'isTTY',{value:true}); const {runCli}=await import(${JSON.stringify(new URL("../src/index.ts", import.meta.url).href)}); await runCli(['bun','ggh',...${JSON.stringify(args)}]);`,
         responses: [
           { prefix: ["api", "repos/fixture/project"], stdout: '{"html_url":"https://github.com/fixture/project","private":true,"visibility":"private"}' },
           { prefix: ["pr", "list"], stdout: "[]" },
@@ -181,11 +183,6 @@ describe("commit publication", () => {
     expect(
       result.calls.some((args) => args[0] === "pr" && args[1] === "create"),
     ).toBe(true);
-    expect(JSON.parse(result.stdout)).toMatchObject({
-      status: "succeeded",
-      head: "feature",
-      base: "main",
-    });
   });
 
   test("rejects an invalid branch before staging", async () => {
@@ -252,14 +249,21 @@ describe("commit publication", () => {
         "main",
         "--branch",
         "feat/explicit",
+        "--yes",
         "--no-input",
-        "--json",
+        "--agent",
       ],
       { root: roots.at(-1)!, cwd: repo },
     );
 
     expect(result.exitCode).not.toBe(0);
-    expect(result.stderr).toContain("Pass --yes with --pr");
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      status: "needs_input",
+      error: { code: "confirmation_required" },
+      requiredInputs: [{ name: "--approve-plan" }],
+      effects: { completed: [], pending: [], uncertain: [] },
+    });
+    expect(result.calls).toEqual([]);
     expect(git(["branch", "--show-current"], repo)).toBe("main");
     expect(git(["diff", "--cached", "--name-only"], repo)).toBe("");
     expect(git(["status", "--porcelain"], repo)).toContain("feature.txt");
@@ -289,9 +293,7 @@ describe("commit publication", () => {
     git(["commit", "-m", "feat: existing feature"], repo);
     git(["push", "-u", "origin", "feature"], repo);
 
-    const result = await runFixture(
-      ["commit", "--pr", "--base", "main", "--yes", "--no-ai", "--json"],
-      {
+    const run = (args: string[]) => runFixture(args, {
         root,
         cwd: repo,
         responses: [
@@ -302,8 +304,14 @@ describe("commit publication", () => {
             stdout: "https://github.com/fixture/project/pull/7\n",
           },
         ],
-      },
-    );
+    });
+    const approved = await approvedPublicationArgs(["pr", "create", "--base", "main"], run);
+    const snapshot = approved.at(-1) ?? "";
+    const args = ["commit", "--pr", "--base", "main", "--agent", "--approve-plan"];
+    const changed = await run([...args, "0".repeat(64)]);
+    expect(JSON.parse(changed.stdout)).toMatchObject({ status: "needs_input", error: { code: "confirmation_required" }, effects: { completed: [], pending: [], uncertain: [] } });
+    expect(changed.calls.some(call => call[1] === "create")).toBe(false);
+    const result = await run([...args, snapshot]);
 
     expect(result.exitCode).toBe(0);
     expect(
@@ -311,8 +319,7 @@ describe("commit publication", () => {
     ).toBe(true);
     expect(JSON.parse(result.stdout)).toMatchObject({
       status: "succeeded",
-      head: "feature",
-      base: "main",
+      result: { head: "feature", base: "main" },
     });
   });
 

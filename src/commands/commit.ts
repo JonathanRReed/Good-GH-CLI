@@ -62,6 +62,7 @@ import {
 } from "../utils/ui.ts";
 import { openPullRequest } from "./pr-create.ts";
 import { PushProtectionError } from "../services/git/push-protection.ts";
+import { assertPushUpstream, branchSettings, PushUpstreamAliasError } from "../services/git/push-target.ts";
 import { run } from "../utils/exec.ts";
 import { dryRun, isDryRun } from "../utils/flags.ts";
 
@@ -164,6 +165,7 @@ export function registerCommitCommand(program: Command): void {
       "Push with --force-with-lease when the remote has diverged",
     )
     .option("--pr", "Commit and publish a GitHub pull request")
+    .option("--approve-plan <sha256>", "Approve the ggh pr create --dry-run snapshot for an existing commit")
     .option(
       "--branch <branch>",
       "Create or switch to a branch before committing",
@@ -204,6 +206,7 @@ export function registerCommitCommand(program: Command): void {
       push?: boolean;
       forceWithLease?: boolean;
       pr?: boolean;
+      approvePlan?: string;
       branch?: string;
       base?: string;
       repoName?: string;
@@ -247,6 +250,10 @@ export function registerCommitCommand(program: Command): void {
         fail("Cannot amend: repository has no commits yet.");
         return;
       }
+      if (options.approvePlan !== undefined && !options.pr) {
+        fail("--approve-plan requires --pr.", { code: "invalid_arguments" });
+        return;
+      }
 
       let status = await getStatus();
 
@@ -283,7 +290,7 @@ export function registerCommitCommand(program: Command): void {
       }
 
       // Without a terminal nothing may be staged on the caller's behalf: agents stage reviewed paths themselves.
-      if (isNonInteractive() && !options.all && !options.amend && !options.split && status.staged.length === 0 && status.unstaged.length + status.untracked.length > 0) {
+      if (isNonInteractive() && (!options.pr || isDryRun()) && !options.all && !options.amend && !options.split && status.staged.length === 0 && status.unstaged.length + status.untracked.length > 0) {
         fail("Nothing staged. Stage the reviewed changes with git add <paths>, then commit.", { code: "precondition_failed" });
         return;
       }
@@ -320,16 +327,28 @@ export function registerCommitCommand(program: Command): void {
         p.log.message(`  files: ${targetFiles.join(", ")}`); return;
       }
 
-      if (options.pr && isNonInteractive() && !options.yes) {
-        const message = "Publishing needs explicit authorization. Pass --yes with --pr before staging or committing.";
-        fail(message, { code: "confirmation_required", requiredInputs: [{ name: "--yes", description: message }] }); return;
-      }
-
       const hasWorkingChanges =
         status.staged.length +
           status.unstaged.length +
           status.untracked.length >
         0;
+      if (options.pr && (isNonInteractive() || options.approvePlan !== undefined)) {
+        if (!options.approvePlan || hasWorkingChanges || options.amend || (options.branch !== undefined && options.branch !== status.branch)) {
+          const message = "Publish an existing commit on the current branch. Commit any changes locally, review ggh pr create --dry-run, then pass --approve-plan <snapshotId>.";
+          fail(message, { code: "confirmation_required", requiredInputs: [{ name: "--approve-plan", description: message }] });
+          return;
+        }
+        await openPullRequest({ title: options.message, base: options.base, repoName: options.repoName, approvePlan: options.approvePlan });
+        return;
+      }
+      if ((hasWorkingChanges || options.amend) && options.push && !options.pr && !options.branch) {
+        try { assertPushUpstream(status.branch, await branchSettings(process.cwd())); }
+        catch (error) {
+          if (!(error instanceof PushUpstreamAliasError)) throw error;
+          fail(error.message, { code: "precondition_failed" });
+          return;
+        }
+      }
       if (
         hasWorkingChanges &&
         getFlags().aiDisabled &&
@@ -1003,6 +1022,7 @@ export function registerCommitCommand(program: Command): void {
         const pushSpinner = p.spinner();
         pushSpinner.start(`Pushing to remote branch ${pc.cyan(status.branch)}...`);
         try {
+          if (!options.branch) assertPushUpstream(status.branch, await branchSettings(process.cwd()));
           await push({
             branch: status.branch,
             noVerify: options.verify === false,
@@ -1012,7 +1032,8 @@ export function registerCommitCommand(program: Command): void {
         } catch (err) {
           const blocked = err instanceof PushProtectionError;
           pushSpinner.stop(pc.yellow(blocked ? "Push blocked by GitHub push protection. The local commit is preserved." : "Push failed or was rejected."));
-          failFromPush(err, "Push did not complete. The local commit is preserved. Inspect the remote before retrying. ");
+          if (err instanceof PushUpstreamAliasError) fail(err.message, { code: "precondition_failed" });
+          else failFromPush(err, "Push did not complete. The local commit is preserved. Inspect the remote before retrying. ");
           jsonOut({
             status: "partially_completed",
             completed: ["commit"],
