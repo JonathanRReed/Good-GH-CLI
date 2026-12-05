@@ -81,8 +81,11 @@ Every managed command accepts `--agent`. It wraps this payload in `result` and d
 | `ggh pr reopen` | `[prNumber]` | --yes, --agent, --quiet, --no-input, --ai, --no-ai, --json, --dry-run, --repo value | Unspecified |
 | `ggh pr comment` | `[prNumber]` | --body value, --body-file value, --attach value, --agent, --quiet, --no-input, --ai, --no-ai, --json, --dry-run, --repo value | Unspecified |
 | `ggh pr edit` | `[prNumber]` | --title value, --body value, --body-file value, --attach value, --base value, --add-label value, --agent, --quiet, --no-input, --ai, --no-ai, --json, --dry-run, --repo value | Unspecified |
-| `ggh pr review` | `[prNumber]` | --guidance value, --approve, --request-changes, --comment, --local, --fix, --yes, --agent, --quiet, --no-input, --ai, --no-ai, --json, --dry-run, --repo value | Unspecified |
+| `ggh pr review` | `[prNumber]` | --guidance value, --approve, --request-changes, --comment, --body value, --body-file value, --match-head-commit value, --local, --fix, --yes, --agent, --quiet, --no-input, --ai, --no-ai, --json, --dry-run, --repo value | Unspecified |
 | `ggh pr threads` | `[number]` | --unresolved, --all, --since value, --max-body value, --agent, --quiet, --no-input, --ai, --no-ai, --json, --dry-run, --repo value | [reviewThreads](#reviewthreads) |
+| `ggh pr threads reply` | `<threadId>` | --yes, --body value, --body-file value, --agent, --quiet, --no-input, --ai, --no-ai, --json, --dry-run, --repo value | Unspecified |
+| `ggh pr threads resolve` | `<threadId>` | --yes, --agent, --quiet, --no-input, --ai, --no-ai, --json, --dry-run, --repo value | Unspecified |
+| `ggh pr threads unresolve` | `<threadId>` | --yes, --agent, --quiet, --no-input, --ai, --no-ai, --json, --dry-run, --repo value | Unspecified |
 | `ggh review` | `<pr>` | --editor, --pager, --since value, --mark, --agent, --quiet, --no-input, --json, --dry-run | [review](#review) |
 | `ggh issue` | `[issueNumber]` | --state value, --assignee value, --author value, --label value, --search value, --mine, --limit value, --agent, --quiet, --no-input, --ai, --no-ai, --json, --dry-run, --repo value | Unspecified |
 | `ggh issue create` |  | --title value, --body value, --body-file value, --attach value, --label value, --assignee value, --ai, --from-diff, --notes value, --provider value, --agent, --quiet, --no-input, --no-ai, --json, --dry-run, --repo value | Unspecified |

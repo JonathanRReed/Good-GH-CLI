@@ -90,6 +90,7 @@ ggh pr threads 42 -R owner/repo --agent
 ```
 
 Expect `result.headSha`, `threads[].id`, `isResolved`, `isOutdated`, `comments[].body`, `cursor`, and `pagination.complete`. `--agent` returns only unresolved threads; `--json` returns all of them unless you pass `--unresolved`. Pass `--all` with `--agent` to include resolved threads. Advance `--since` only after complete pagination. Fixing code does not authorize resolving discussions.
+After reading the threads and pushing the fix, use `threads[].id` with `ggh pr threads reply <id> --body <text> --yes` or `ggh pr threads resolve <id> --yes` when the user approves the action.
 
 ### 4. Inspect projects
 

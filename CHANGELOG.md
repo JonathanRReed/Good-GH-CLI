@@ -3,6 +3,10 @@
 All notable changes to this project are documented here.
 This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+- Reply to, resolve, or reopen PR review threads. Post manual verdicts pinned to a PR head. Review previews skip AI and GitHub calls.
+
 ## 0.7.0-beta.1 - 2026-12-02
 
 ### Added
