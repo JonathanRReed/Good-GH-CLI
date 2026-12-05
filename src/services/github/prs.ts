@@ -90,7 +90,7 @@ export async function viewPullRequestInBrowser(prNumber: number, cwd = process.c
 
 export async function getPullRequestDiff(prNumber: number, cwd = process.cwd()): Promise<string> {
   try {
-    const { stdout } = await gh(["pr", "diff", prNumber.toString()], { cwd, reject: false });
+    const { stdout } = await gh(["pr", "diff", prNumber.toString()], { cwd });
     return stdout;
   } catch (err) {
     throw classifyGitHubError(err, "pull request diff");
@@ -103,17 +103,22 @@ export interface ActivePullRequestInfo {
   title: string;
   state: string;
   url: string;
+  headRefOid?: string;
 }
 
 
 export async function getActivePullRequest(cwd = process.cwd()): Promise<ActivePullRequestInfo | null> {
   try {
-    const { stdout } = await gh(["pr", "view", "--json", "number,title,state,url"], {
+    const result = await gh(["pr", "view", "--json", "number,title,state,url,headRefOid"], {
       cwd,
       reject: false,
     });
-    if (!stdout || !stdout.trim()) return null;
-    const parsed = JSON.parse(stdout);
+    if (result.exitCode !== 0) {
+      if (NO_BRANCH_PR.test(`${result.stderr}\n${result.stdout}`)) return null;
+      throw classifyGitHubError(result, "active pull request");
+    }
+    if (!result.stdout.trim()) return null;
+    const parsed = JSON.parse(result.stdout);
     if (!parsed || typeof parsed !== "object") return null;
     return parsed;
   } catch (err) {
@@ -130,18 +135,29 @@ export interface CheckRunResult {
 }
 
 
-export async function getPullRequestChecks(cwd = process.cwd()): Promise<CheckRunResult[]> {
+export async function getPullRequestChecks(cwd = process.cwd(), prNumber?: number): Promise<CheckRunResult[]> {
+  let result: Awaited<ReturnType<typeof gh>>;
   try {
-    const { stdout } = await gh(["pr", "checks", "--json", "name,state,description,link"], {
+    result = await gh(["pr", "checks", ...(prNumber ? [String(prNumber)] : []), "--json", "name,state,description,link"], {
       cwd,
       reject: false,
     });
-    if (!stdout || !stdout.trim()) return [];
-    const parsed = JSON.parse(stdout);
-    return Array.isArray(parsed) ? parsed.filter((c) => c && typeof c.state === "string") : [];
   } catch (err) {
     throw classifyGitHubError(err, "pull request checks");
   }
+  let parsed: unknown;
+  try { parsed = JSON.parse(result.stdout); } catch { parsed = undefined; }
+  if (!Array.isArray(parsed)) {
+    if (/no checks reported|no checks found/i.test(result.stderr)) return [];
+    if (result.exitCode !== 0) {
+      throw classifyGitHubError(
+        result.stderr.trim() || result.stdout.trim() ? result : new Error(`gh pr checks exited with code ${result.exitCode}`),
+        "pull request checks",
+      );
+    }
+    throw new Error("GitHub CLI returned an unexpected checks response.");
+  }
+  return parsed.filter((c): c is CheckRunResult => Boolean(c && typeof c === "object" && typeof (c as { state?: unknown }).state === "string"));
 }
 
 
