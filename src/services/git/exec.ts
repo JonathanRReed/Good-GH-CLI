@@ -41,16 +41,14 @@ export async function execGitWithRetry(
     teeStderr?: boolean;
   } = {},
 ): Promise<{ stdout: string; stderr: string }> {
-  const cwd = options.cwd || process.cwd();
+  const cwd = options.cwd || undefined;
   const maxRetries = options.maxRetries ?? 3;
   let delay = options.delayMs ?? 250;
   // Default to non-interactive when stdin is not a TTY so git never blocks on credential prompts
   const nonInteractive = options.nonInteractive ?? isNonInteractive();
   const env = nonInteractive
-    ? { ...process.env, ...options.env, ...NON_INTERACTIVE_ENV }
-    : options.env
-      ? { ...process.env, ...options.env }
-      : undefined;
+    ? { ...options.env, ...NON_INTERACTIVE_ENV }
+    : options.env;
 
   let lastErr: unknown;
   for (let attempt = 1; attempt <= maxRetries; attempt++) {

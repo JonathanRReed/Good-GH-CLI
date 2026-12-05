@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { runFixture, type FixtureResponse } from "./cli-fixture.ts";
+import { readOperation } from "../src/services/operations.ts";
+import { readStackRecovery } from "../src/services/git/stack.ts";
 
 let root: string;
 let bare: string;
@@ -48,6 +50,7 @@ const created: FixtureResponse[] = [
   ...[1, 2].map(number => ({ prefix: [...stackApi, `repos/test/repo/stacks?pull_request=${number}`], stdout: "[]" })),
   { prefix: [...stackApi, "-X", "POST", "repos/test/repo/stacks"], stdout: JSON.stringify({ number: 7, open: true, base: { ref: "main" }, pull_requests: [1, 2].map(number => ({ number, state: "open", head: { ref: "b", sha: "c".repeat(40) } })) }) },
 ];
+const unsupported = { prefix: [...stackApi, "repos/test/repo/stacks?pull_request=1"], exitCode: 1, stderr: "HTTP 404: Not Found" };
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "ggh-stack-submit-")));
@@ -118,6 +121,62 @@ describe("stack submit approval", () => {
     expect(creates).toHaveLength(2);
     for (const call of creates) expect(call[call.indexOf("--repo") + 1]).toMatch(/test\/repo$/);
     expect(remoteHeads().split("\n").sort()).toEqual(["refs/heads/first", "refs/heads/main", "refs/heads/second"]);
+  });
+
+  it("clears recovery when the stack lookup is unsupported and allows a later restack", async () => {
+    const snapshot = (await submit(["second", "--dry-run", "--agent"])).json.result.snapshotId;
+    const applied = await submit(["second", "--agent", "--approve-plan", snapshot], [unsupported, ...created]);
+    expect(applied.exitCode, applied.stderr).toBe(0);
+    expect(applied.json).toMatchObject({
+      status: "succeeded",
+      result: { nativeStack: { state: "skipped" }, opened: [{ branch: "first" }, { branch: "second" }] },
+      effects: { completed: ["push:first", "create_pr:first", "push:second", "create_pr:second"], pending: [], uncertain: [] },
+    });
+    expect(applied.calls.some(call => call.includes("POST"))).toBe(false);
+    expect(await readStackRecovery(root)).toBeNull();
+
+    commit("base-update.txt");
+    const restacked = await runFixture(["stack", "restack", "first", "--yes", "--json"], { root, cwd: root });
+    expect(restacked.exitCode, restacked.stderr).toBe(0);
+    expect(JSON.parse(restacked.stdout)).toMatchObject({ status: "succeeded", completed: ["first", "second"] });
+  });
+
+  it("keeps the checkpoint when registration is uncertain and retries without creating PRs", async () => {
+    const snapshot = (await submit(["second", "--dry-run", "--agent"])).json.result.snapshotId;
+    const args = ["second", "--agent", "--approve-plan", snapshot];
+    const post = [...stackApi, "-X", "POST", "repos/test/repo/stacks"];
+    const interrupted = await submit(args, [
+      { prefix: post, exitCode: 1, stderr: "connection reset" },
+      ...created,
+    ]);
+    expect(interrupted.exitCode, interrupted.stderr).toBe(1);
+    expect(interrupted.json).toMatchObject({
+      status: "partially_completed",
+      result: { nativeStack: { state: "unavailable" }, opened: [{ branch: "first" }, { branch: "second" }] },
+      effects: { completed: ["push:first", "create_pr:first", "push:second", "create_pr:second"], pending: [], uncertain: ["link_native_stack"] },
+    });
+    expect(await readOperation(interrupted.json.operationId, root)).toMatchObject({
+      status: { state: "partially_completed" },
+      steps: expect.arrayContaining([{ name: "link_native_stack", state: "unknown" }]),
+    });
+    const lookupFailed = await submit(args, [unsupported]);
+    expect(lookupFailed.exitCode, lookupFailed.stderr).toBe(1);
+    expect(lookupFailed.json).toMatchObject({ status: "partially_completed", effects: { uncertain: ["link_native_stack"] } });
+    expect((await readStackRecovery(root))?.operationId).toBe(interrupted.json.operationId);
+
+    const registered = created.find(response => response.prefix.join(" ") === post.join(" "))?.stdout;
+    expect(registered).toBeDefined();
+    const retried = await submit(args, [1, 2].map(number => ({
+      prefix: [...stackApi, `repos/test/repo/stacks?pull_request=${number}`],
+      stdout: `[${registered}]`,
+    })));
+    expect(retried.exitCode, retried.stderr).toBe(0);
+    expect(retried.json).toMatchObject({
+      status: "succeeded",
+      result: { nativeStack: { state: "unchanged", number: 7 }, opened: [{ branch: "first" }, { branch: "second" }] },
+      effects: { completed: ["push:first", "create_pr:first", "push:second", "create_pr:second", "link_native_stack"], pending: [], uncertain: [] },
+    });
+    expect(retried.calls.every(call => call[0] !== "pr" && !call.includes("POST"))).toBe(true);
   });
 
   it("refuses approval after a branch tip or the push URL changes, before pushing anything", async () => {

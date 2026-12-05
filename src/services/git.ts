@@ -63,7 +63,6 @@ import { execGitWithRetry } from "./git/exec.ts";
 import {
   getCommitCount,
   getCurrentBranch,
-  getRemotes,
   getRepoRoot,
   isDetachedHead,
 } from "./git/branch.ts";
@@ -82,9 +81,9 @@ export interface GitStatusResult {
 }
 
 
-export async function isGitRepo(cwd = process.cwd()): Promise<boolean> {
+export async function isGitRepo(cwd = process.cwd(), env?: NodeJS.ProcessEnv): Promise<boolean> {
   try {
-    const { stdout } = await run("git", ["rev-parse", "--is-inside-work-tree"], { cwd });
+    const { stdout } = await run("git", ["rev-parse", "--is-inside-work-tree"], { cwd, env });
     return stdout.trim() === "true";
   } catch {
     return false;
@@ -100,8 +99,8 @@ export async function isGitRepo(cwd = process.cwd()): Promise<boolean> {
 /** One message and code for every command that needs a checkout. */
 export const NOT_A_GIT_REPOSITORY = "Not a git repository. Run from inside a checkout, or run `git init`.";
 
-export async function requireGitRepo(cwd = process.cwd()): Promise<boolean> {
-  if (await isGitRepo(cwd)) return true;
+export async function requireGitRepo(cwd = process.cwd(), env?: NodeJS.ProcessEnv): Promise<boolean> {
+  if (await isGitRepo(cwd, env)) return true;
   const { fail } = await import("../utils/ui.ts");
   fail(NOT_A_GIT_REPOSITORY, { code: "invalid_arguments" });
   return false;
@@ -138,21 +137,6 @@ export async function renameBranch(
   if (mergeBase) {
     await setBranchMergeBase(newName, mergeBase, cwd);
   }
-}
-
-
-export async function fetchPullRequestBranch(
-  prNumber: number,
-  localBranch: string,
-  cwd = process.cwd(),
-): Promise<void> {
-  const remotes = await getRemotes(cwd);
-  const remote = remotes.includes("origin") ? "origin" : remotes[0] || "origin";
-  await run(
-    "git",
-    ["fetch", "--quiet", "--no-tags", remote, `+refs/pull/${prNumber}/head:refs/heads/${localBranch}`],
-    { cwd },
-  );
 }
 
 
@@ -239,16 +223,16 @@ export async function findPrTemplateByName(name: string, cwd = process.cwd()): P
 }
 
 
-export async function getStatus(cwd = process.cwd()): Promise<GitStatusResult> {
+export async function getStatus(cwd = process.cwd(), env?: NodeJS.ProcessEnv): Promise<GitStatusResult> {
   // Probe repo state and porcelain status in parallel (independent git calls)
   const [inRepo, isDetached, branch, statusResult] = await Promise.all([
-    isGitRepo(cwd),
-    isDetachedHead(cwd),
-    getCurrentBranch(cwd),
+    isGitRepo(cwd, env),
+    isDetachedHead(cwd, env),
+    getCurrentBranch(cwd, env),
     run(
       "git",
       ["-c", "core.quotepath=false", "status", "--porcelain=v1", "-z", "-uall"],
-      { cwd, reject: false },
+      { cwd, env, reject: false },
     ).catch(() => ({ stdout: "", stderr: "", exitCode: 128 })),
   ]);
 
@@ -366,8 +350,8 @@ export async function unstageAll(cwd = process.cwd()): Promise<void> {
 }
 
 
-export async function getStagedDiff(cwd = process.cwd()): Promise<string> {
-  const { stdout } = await run("git", ["diff", "--cached"], { cwd });
+export async function getStagedDiff(cwd = process.cwd(), env?: NodeJS.ProcessEnv): Promise<string> {
+  const { stdout } = await run("git", ["diff", "--cached"], { cwd, env });
   return stdout;
 }
 
@@ -486,13 +470,14 @@ export interface LargeFileCheckResult {
 export async function checkLargeFiles(
   files: ChangedFile[],
   cwd = process.cwd(),
+  env?: NodeJS.ProcessEnv,
 ): Promise<LargeFileCheckResult> {
   const blocked: LargeFileCheckResult["blocked"] = [];
   const warnings: LargeFileCheckResult["warnings"] = [];
   const wanted = new Set(files.filter((f) => f.status !== "deleted").map((f) => f.path));
   if (wanted.size === 0) return { blocked, warnings };
-  cwd = await getRepoRoot(cwd);
-  const { stdout } = await run("git", ["ls-files", "--stage", "-z"], { cwd });
+  cwd = await getRepoRoot(cwd, env);
+  const { stdout } = await run("git", ["ls-files", "--stage", "-z"], { cwd, env });
   const entries: Array<{ path: string; oid: string }> = [];
   for (const record of stdout.split("\0")) {
     if (!record) continue;
@@ -505,7 +490,7 @@ export async function checkLargeFiles(
   if (wanted.size) throw new Error(`Files are missing from the staged index: ${[...wanted].join(", ")}`);
   if (entries.length === 0) return { blocked, warnings };
   const objects = await run("git", ["cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"], {
-    cwd, input: entries.map((e) => e.oid).join("\n") + "\n",
+    cwd, env, input: entries.map((e) => e.oid).join("\n") + "\n",
   });
   const sizes = objects.stdout.trim().split("\n");
   for (const [i, entry] of entries.entries()) {

@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import { getFlags } from "../services/runtime.ts";
+import { getFlags, recordUncertainEffect } from "../services/runtime.ts";
 import {
   commentOnPullRequest,
   describeAttachmentPlan,
@@ -66,6 +66,12 @@ async function repoForUrl(): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+function reportUnknownMerge(number: number, requestId?: string): void {
+  recordUncertainEffect("merge_pull_request");
+  const request = requestId ? ` (request ${requestId})` : "";
+  fail(`GitHub did not confirm the merge of PR #${number}${request}. Check the PR before retrying.`, { code: "outcome_uncertain" });
 }
 
 export function registerPrLifecycleCommands(pr: Command): void {
@@ -230,11 +236,11 @@ export function registerPrLifecycleCommands(pr: Command): void {
         try {
           const result = await mergeStackedPullRequest(target, { method, matchHeadCommit });
           s.stop(`Stack #${stack.number} up to #${num}: ${result.outcome}.`);
-          if (result.outcome === "unknown" && result.mergeRequestId) p.log.warn(`GitHub is still processing merge request ${result.mergeRequestId}. Check the PR before retrying.`);
+          if (result.outcome === "unknown") reportUnknownMerge(num, result.mergeRequestId);
           const cleanup = "Branch cleanup is skipped for stacked merges. Run ggh sync to prune merged branches.";
           if (options?.deleteBranch !== false && result.outcome === "merged") p.log.info(cleanup);
           if (jsonOut({ number: num, action: "merge", url: detail?.url, ...result, stack: stackSummary, ...(options?.deleteBranch !== false ? { cleanupSkipped: cleanup } : {}) })) return;
-          p.outro("Done.");
+          if (result.outcome !== "unknown") p.outro("Done.");
         } catch (err) {
           s.stop(pc.red("Merge failed."));
           failFromGitHub(err);
@@ -259,11 +265,12 @@ export function registerPrLifecycleCommands(pr: Command): void {
           auto: options?.auto,
         });
         s.stop(`Pull Request #${num}: ${result.outcome}.`);
+        if (result.outcome === "unknown") reportUnknownMerge(num);
         if (result.cleanupError) p.log.warn(result.cleanupError);
         const repo = getFlags().json ? await repoForUrl() : null;
         const url = detail?.url ?? (repo ? getPullRequestUrl(repo, num) : undefined);
         if (jsonOut({ number: num, action: "merge", url, ...result })) return;
-        p.outro("Done.");
+        if (result.outcome !== "unknown") p.outro("Done.");
       } catch (err) {
         s.stop(pc.red("Merge failed."));
         failFromGitHub(err);

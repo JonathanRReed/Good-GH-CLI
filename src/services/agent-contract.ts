@@ -79,7 +79,7 @@ export function agentEnvelope(input: { command: string[]; result?: unknown; issu
   const effects = {
     completed: operation?.steps.filter(step => step.state === "completed").map(step => step.name) ?? (workflow && result && "completed" in result ? strings(result.completed) : []),
     pending: operation?.steps.filter(step => step.state === "pending").map(step => step.name) ?? (workflow && result && "remaining" in result ? strings(result.remaining) : input.preview.length ? ["command_effects"] : []),
-    uncertain: operation?.steps.filter(step => step.state === "unknown" || (step.state === "failed" && !blocked) || step.state === "uncertain").map(step => step.name) ?? (path === "tidy" && result && "uncertain" in result ? strings(result.uncertain) : []),
+    uncertain: operation?.steps.filter(step => step.state === "unknown" || (step.state === "failed" && !blocked) || step.state === "uncertain").map(step => step.name) ?? ((path === "tidy" || path === "stack submit") && result && "uncertain" in result ? strings(result.uncertain) : []),
   };
   // A push-protection rejection is definitive: the blocked push did not happen.
   if (blocked && operation) effects.pending.push(...operation.steps.filter(step => step.state === "failed").map(step => step.name));
@@ -221,6 +221,91 @@ export const reviewThreadsResultSchema = {
     } },
   },
 };
+const explicitRepoSchema = { type: "string", description: "Explicit -R or GH_REPO target when set." };
+export const reviewThreadReplyResultSchema = {
+  anyOf: [
+    {
+      type: "object",
+      description: "Applied review thread reply.",
+      required: ["action", "threadId", "commentId", "url"],
+      properties: {
+        action: { const: "reply" }, threadId: { type: "string" }, commentId: { type: "string" }, url: { type: "string" },
+      },
+    },
+    {
+      type: "object", additionalProperties: false,
+      description: "Dry-run preview for a review thread reply.",
+      required: ["status", "action", "threadId", "body"],
+      properties: {
+        status: { const: "planned" }, action: { const: "reply" }, threadId: { type: "string" }, body: { type: "string" }, repo: explicitRepoSchema,
+      },
+    },
+  ],
+};
+export const reviewThreadResolutionResultSchema = {
+  anyOf: [
+    {
+      type: "object",
+      description: "Applied review thread resolution change.",
+      required: ["action", "threadId", "isResolved"],
+      properties: {
+        action: { enum: ["resolve", "unresolve"] }, threadId: { type: "string" },
+        isResolved: { type: "boolean", description: "True after resolve, false after unresolve." },
+      },
+    },
+    {
+      type: "object", additionalProperties: false,
+      description: "Dry-run preview for resolving or unresolving a review thread.",
+      required: ["status", "action", "threadId"],
+      properties: {
+        status: { const: "planned" }, action: { enum: ["resolve", "unresolve"] }, threadId: { type: "string" }, repo: explicitRepoSchema,
+      },
+    },
+  ],
+};
+const prReviewEventSchema = { enum: ["APPROVE", "REQUEST_CHANGES", "COMMENT"] };
+const prReviewFindingSchema = {
+  type: "object", additionalProperties: false,
+  required: ["path", "line", "severity", "body"],
+  properties: {
+    path: { type: "string" }, line: { type: "integer", minimum: 1 },
+    severity: { enum: ["blocker", "concern", "nit"] }, body: { type: "string" },
+    suggestedFix: { type: "string" },
+  },
+};
+export const prReviewResultSchema = {
+  anyOf: [
+    {
+      type: "object",
+      description: "Posted manual pull request review verdict.",
+      required: ["number", "event", "headSha", "reviewId", "url"],
+      properties: {
+        number: { type: "integer", minimum: 1 }, event: prReviewEventSchema,
+        headSha: { type: "string" }, reviewId: { type: "integer", minimum: 1 }, url: { type: "string" },
+      },
+    },
+    {
+      type: "object", additionalProperties: false,
+      description: "Dry-run preview for a manual pull request review verdict.",
+      required: ["status", "number", "event", "body"],
+      properties: {
+        status: { const: "planned" }, number: { type: "integer", minimum: 1 }, event: prReviewEventSchema, body: { type: "string" },
+        matchHeadCommit: { type: "string", description: "Lowercase 40-character commit SHA from --match-head-commit when set." },
+        repo: explicitRepoSchema,
+      },
+    },
+    {
+      type: "object",
+      description: "AI review findings emitted in --agent or --json mode without posting. Dry-run AI reviews omit result.",
+      required: ["number", "summary", "findings", "unanchored"],
+      properties: {
+        number: { type: "integer", minimum: 1 }, summary: { type: "string" },
+        findings: { type: "array", items: prReviewFindingSchema, description: "Findings anchored to added diff lines, sorted by severity." },
+        unanchored: { type: "array", items: prReviewFindingSchema, description: "Findings pointing outside added diff lines." },
+      },
+    },
+  ],
+};
 const truncationSchema = { type: "object", additionalProperties: false, required: ["bytesTotal", "bytesShown"], properties: {
   bytesTotal: { type: "integer", minimum: 0 }, bytesShown: { type: "integer", minimum: 0 },
 } };
@@ -340,6 +425,13 @@ export const coreResultSchemas = {
     { type: "object", required: ["status", "reason"], properties: { status: { const: "no_op" }, reason: { const: "no_remotes" } } },
   ] } },
   ciWhy: { commandPaths: [["ci", "why"]], schema: ciEvidenceResultSchema },
+  checks: { commandPaths: [["checks"]], schema: { type: "object", additionalProperties: false,
+    description: "Single-shot CI check status for a PR. --watch is human-mode only (refused with --agent/--json unless --dry-run); -R requires [pr].",
+    required: ["pullRequest", "checks", "status"], properties: {
+      pullRequest: { type: "object", additionalProperties: true, required: ["number", "title", "state", "url"], properties: { number: { type: "integer", minimum: 1 }, title: { type: "string" }, state: { type: "string" }, url: { type: "string" }, headRefOid: { type: "string" } } },
+      checks: { type: "array", items: { type: "object", additionalProperties: true, required: ["name", "state"], properties: { name: { type: "string" }, state: { type: "string" }, description: { type: "string" }, link: { type: "string" } } } },
+      status: { enum: ["none", "passed", "pending", "failed"] },
+    } } },
   projects: { commandPaths: [["projects"]], includesSubcommands: true, schema: projectsResultSchema },
   go: { commandPaths: [["go"]], schema: { type: "object", required: ["schemaVersion"], properties: { schemaVersion: { const: 1 }, path: { type: "string" }, target: { enum: ["cd", "editor", "t3"] }, query: { type: "string" }, candidates: { type: "array", items: { type: "object" } } }, anyOf: [{ required: ["path", "target"] }, { required: ["query", "candidates"] }] } },
   coverage: "Partial field schemas. Optional fields vary by outcome. Other command result payloads are not yet specified.",
@@ -371,6 +463,9 @@ export const coreResultSchemas = {
   operationList: { commandPaths: [["operation", "list"]], schema: { type: "array", items: operationResultSchema } },
   operationView: { commandPaths: [["operation", "view"]], schema: operationResultSchema },
   reviewThreads: { commandPaths: [["pr", "threads"]], schema: reviewThreadsResultSchema },
+  reviewThreadReply: { commandPaths: [["pr", "threads", "reply"]], schema: reviewThreadReplyResultSchema },
+  reviewThreadResolution: { commandPaths: [["pr", "threads", "resolve"], ["pr", "threads", "unresolve"]], schema: reviewThreadResolutionResultSchema },
+  prReview: { commandPaths: [["pr", "review"]], schema: prReviewResultSchema },
   clone: { commandPaths: [["clone"]], version: 1, schema: {
     anyOf: [
       { type: "object", required: ["version", "destination", "repo", "mode", "protocol", "fallbackUsed", "alreadyCloned"], properties: {

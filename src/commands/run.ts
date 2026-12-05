@@ -5,14 +5,16 @@ import {
   getFailedRunLog,
   listWorkflowRuns,
   requireAuth,
+  requireGitHubRepo,
   rerunWorkflowRun,
   viewWorkflowRun,
   type WorkflowJob,
   type WorkflowRun,
 } from "../services/github.ts";
-import { getCurrentBranch, requireGitRepo } from "../services/git.ts";
+import { getCurrentBranch, isGitRepo } from "../services/git.ts";
 import { generateReleaseNotesWithFallback } from "../services/ai/index.ts";
 import { dryRun } from "../utils/flags.ts";
+import { parsePositiveSafeInteger } from "../utils/numeric-target.ts";
 import { sanitizeForAI } from "../utils/diff.ts";
 import {
   confirmOrAbort, jsonOut,
@@ -70,6 +72,12 @@ export function prepareLogForAI(log: string, maxChars = 30_000): { text: string;
   return { text: prepared.text, redactedCount: prepared.redactedCount };
 }
 
+function parseRunId(runId: string): number | null {
+  const id = parsePositiveSafeInteger(runId);
+  if (id === null) fail(`Invalid run ID: ${runId}`, { code: "invalid_arguments" });
+  return id;
+}
+
 export function registerRunCommand(program: Command): void {
   const runCmd = program
     .command("run [runId]")
@@ -85,22 +93,18 @@ export function registerRunCommand(program: Command): void {
       branch?: string; status?: string; workflow?: string; allBranches?: boolean; limit?: string; yes?: boolean;
     }) => {
       header("GitHub Actions");
-      const [isRepo, authed] = await Promise.all([requireGitRepo(), requireAuth()]);
-      if (!isRepo || !authed) return;
+      const id = runId === undefined ? undefined : parseRunId(runId);
+      if (id === null) return;
+      if (!(await requireGitHubRepo()) || !(await requireAuth())) return;
 
-      if (runId) {
-        const id = Number.parseInt(runId, 10);
-        if (Number.isNaN(id)) {
-          fail(`Invalid run ID: ${runId}`);
-          return;
-        }
+      if (id !== undefined) {
         await showRun(id, options?.yes);
         return;
       }
 
       const branch = options?.allBranches
         ? undefined
-        : options?.branch || (await getCurrentBranch());
+        : options?.branch || (await isGitRepo() ? await getCurrentBranch() : undefined);
 
       // Read-only: --dry-run does not block listing.
       const s = p.spinner();
@@ -298,12 +302,9 @@ export function registerRunCommand(program: Command): void {
     .option("-y, --yes", "Skip the confirmation prompt")
     .action(async (runId: string, options?: { failed?: boolean; yes?: boolean }) => {
       header("Re-run Workflow");
+      const id = parseRunId(runId);
+      if (id === null) return;
       if (!(await requireAuth())) return;
-      const id = Number.parseInt(runId, 10);
-      if (Number.isNaN(id)) {
-        fail(`Invalid run ID: ${runId}`);
-        return;
-      }
       if (dryRun(`re-run ${id}`)) return;
       if (!(await confirmOrAbort(`Re-run ${options?.failed ? "failed jobs of " : ""}run ${id}?`, { assumeYes: options?.yes, cancelText: null }))) return;
       try {
@@ -321,12 +322,9 @@ export function registerRunCommand(program: Command): void {
     .option("-y, --yes", "Skip the confirmation prompt")
     .action(async (runId: string, options?: { yes?: boolean }) => {
       header("Cancel Workflow");
+      const id = parseRunId(runId);
+      if (id === null) return;
       if (!(await requireAuth())) return;
-      const id = Number.parseInt(runId, 10);
-      if (Number.isNaN(id)) {
-        fail(`Invalid run ID: ${runId}`);
-        return;
-      }
       if (dryRun(`cancel ${id}`)) return;
       if (!(await confirmOrAbort(`Cancel run ${id}?`, { assumeYes: options?.yes, cancelText: null }))) return;
       try {

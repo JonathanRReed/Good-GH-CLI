@@ -2,7 +2,7 @@ const strings = { type: "array", items: { type: "string" } };
 const nullableString = { type: ["string", "null"] };
 const pullRequest = {
   type: "object",
-  required: ["repo", "number", "title", "url", "draft", "author", "updatedAt", "headRefName", "baseRefName", "checks", "reviewDecision", "mergeable", "mergeQueue", "reasons", "local", "next"],
+  required: ["repo", "number", "title", "url", "draft", "author", "updatedAt", "headRefName", "baseRefName", "checks", "reviewDecision", "mergeable", "mergeStateStatus", "mergeQueue", "reasons", "local", "next"],
   properties: {
     repo: { type: "string", description: "owner/name" }, number: { type: "integer", minimum: 1 }, title: { type: "string" }, url: { type: "string" },
     draft: { type: "boolean" }, author: nullableString, updatedAt: { type: "string", format: "date-time" }, headRefName: { type: "string" }, baseRefName: { type: "string" },
@@ -10,6 +10,7 @@ const pullRequest = {
     checks: { ...nullableString, description: "Head commit rollup. Null means no checks; UNKNOWN means GitHub did not return it." },
     reviewDecision: { ...nullableString, description: "Null means the base branch requires no review." },
     mergeable: { enum: ["MERGEABLE", "CONFLICTING", "UNKNOWN"] },
+    mergeStateStatus: { enum: ["BEHIND", "BLOCKED", "CLEAN", "DIRTY", "DRAFT", "HAS_HOOKS", "UNKNOWN", "UNSTABLE"] },
     mergeQueue: { anyOf: [{ type: "null" }, { type: "object", required: ["position"], properties: { position: { type: ["integer", "null"] } } }] },
     request: { type: "object", required: ["direct", "teams"], description: "Review requests only.", properties: { direct: { type: "boolean" }, teams: strings } },
     reasons: { type: "array", items: { enum: ["requested_directly", "requested_via_team", "checks_failing", "changes_requested", "conflicts", "merge_queue", "approved", "no_review_required", "checks_passing", "no_checks", "mergeable", "stacked"] } },
