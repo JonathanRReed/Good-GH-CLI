@@ -80,7 +80,8 @@ it("sync waits for tidy's common-dir lock before fetching", async () => {
   const release = await acquireProcessLock(tidyLockPath(clone.commonDir)); let settled = false;
   const pending = syncProjects(inventory).then(result => { settled = true; return result; });
   try { await Bun.sleep(1000); expect(settled).toBe(false); } finally { await release(); }
-  expect((await pending).clones[0]?.fetches).toEqual([{ remote: "origin", outcome: "updated" }]);
+  const synced = (await pending).clones[0];
+  expect(synced?.fetches, JSON.stringify(synced)).toEqual([{ remote: "origin", outcome: "updated" }]);
 });
 it("gone branch deletion rejects a tip moved at the deletion syscall", async () => {
   await git(repo, "branch", "gone"); await git(repo, "config", "branch.gone.remote", "origin"); await git(repo, "config", "branch.gone.merge", "refs/heads/gone");

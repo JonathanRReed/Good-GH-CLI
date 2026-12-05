@@ -21,14 +21,12 @@ beforeAll(async () => {
 });
 
 describe("Actions run targets", () => {
-  it("rejects invalid run IDs before checking auth", async () => {
-    for (const id of [...invalidIds, "9007199254740992"]) {
-      for (const args of [["run", "--", id], ["run", "rerun", "--yes", "--", id], ["run", "cancel", "--yes", "--", id]]) {
-        const result = await runFixture(["--agent", ...args], { root, cwd: repo });
-        expect(result.exitCode, args.join(" ")).toBe(1);
-        expect(JSON.parse(result.stdout)).toMatchObject({ error: { code: "invalid_arguments" } });
-        expect(result.calls, args.join(" ")).toEqual([]);
-      }
+  it.each([...invalidIds, "9007199254740992"])("rejects invalid run ID %s before checking auth", async (id) => {
+    for (const args of [["run", "--", id], ["run", "rerun", "--yes", "--", id], ["run", "cancel", "--yes", "--", id]]) {
+      const result = await runFixture(["--agent", ...args], { root, cwd: repo });
+      expect(result.exitCode, args.join(" ")).toBe(1);
+      expect(JSON.parse(result.stdout)).toMatchObject({ error: { code: "invalid_arguments" } });
+      expect(result.calls, args.join(" ")).toEqual([]);
     }
   });
 
@@ -51,33 +49,27 @@ describe("Actions run targets", () => {
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe("numeric issue and pull request targets", () => {
-  it("rejects invalid read and mutation targets before any GitHub call", async () => {
-    const commands = [
-      { args: (id: string) => ["issue", id, "--json"] },
-      { args: (id: string) => ["issue", "close", id, "--yes", "--json"] },
-      { args: (id: string) => ["pr", id, "--json"] },
-      { args: (id: string) => ["pr", "close", id, "--yes", "--json"] },
-    ];
-
-    for (const id of invalidIds) {
-      for (const command of commands) {
-        const result = await runFixture(command.args(id), { root, cwd: repo });
-        expect(result.exitCode, `${command.args(id).join(" ")}: ${result.stdout}`).not.toBe(0);
-        expect(result.calls, `${command.args(id).join(" ")} called gh`).toEqual([]);
-      }
+  it.each(invalidIds)("rejects invalid issue and PR target %s before any GitHub call", async (id) => {
+    for (const args of [
+      ["issue", id, "--json"],
+      ["issue", "close", id, "--yes", "--json"],
+      ["pr", id, "--json"],
+      ["pr", "close", id, "--yes", "--json"],
+    ]) {
+      const result = await runFixture(args, { root, cwd: repo });
+      expect(result.exitCode, `${args.join(" ")}: ${result.stdout}`).not.toBe(0);
+      expect(result.calls, `${args.join(" ")} called gh`).toEqual([]);
     }
   });
 
-  it("rejects invalid lifecycle and review IDs without looking up the current PR", async () => {
-    for (const id of invalidIds) {
-      for (const args of [
-        ["pr", "view", id, "--json"],
-        ["pr", "review", id, "--ai", "--json"],
-      ]) {
-        const result = await runFixture(args, { root, cwd: repo });
-        expect(result.exitCode, `${args.join(" ")}: ${result.stdout}`).not.toBe(0);
-        expect(result.calls, `${args.join(" ")} called gh`).toEqual([]);
-      }
+  it.each(invalidIds)("rejects invalid lifecycle and review ID %s without looking up the current PR", async (id) => {
+    for (const args of [
+      ["pr", "view", id, "--json"],
+      ["pr", "review", id, "--ai", "--json"],
+    ]) {
+      const result = await runFixture(args, { root, cwd: repo });
+      expect(result.exitCode, `${args.join(" ")}: ${result.stdout}`).not.toBe(0);
+      expect(result.calls, `${args.join(" ")} called gh`).toEqual([]);
     }
   });
 
