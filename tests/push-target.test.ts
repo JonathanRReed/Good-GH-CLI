@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { push } from "../src/services/git.ts";
+import { runFixture } from "./cli-fixture.ts";
 
 let root: string;
 let repo: string;
@@ -85,14 +86,40 @@ describe("explicit push destinations", () => {
     expect(at(join(root, "backup"), "rev-parse", "refs/heads/main")).toBe(next);
     expect(at(join(root, "backup"), "tag", "--list")).toBe("");
   });
-  it("leaves the normal configured upstream mapping intact for an unqualified push", async () => {
+  it("refuses an implicit push when the upstream branch name differs", async () => {
     git("push", "origin", "main:renamed");
     git("config", "branch.main.merge", "refs/heads/renamed");
     git("config", "push.default", "upstream");
     const before = git("rev-parse", "main");
     const next = commit("upstream.txt");
-    await push({ cwd: repo });
-    expect(at(join(root, "origin"), "rev-parse", "renamed")).toBe(next);
+    await expect(push({ cwd: repo })).rejects.toThrow(/main.*origin\/renamed/);
+    expect(at(join(root, "origin"), "rev-parse", "renamed")).toBe(before);
+    await push({ cwd: repo, branch: "main" });
+    expect(at(join(root, "origin"), "rev-parse", "renamed")).toBe(before);
+    expect(at(join(root, "origin"), "rev-parse", "main")).toBe(next);
+  });
+
+  it("also refuses an implicit push under the default simple routing", async () => {
+    const before = git("rev-parse", "main");
+    git("switch", "-c", "feat/x", "--track", "origin/main");
+    commit("feature.txt");
+    await expect(push({ cwd: repo })).rejects.toThrow(/feat\/x.*origin\/main/);
     expect(at(join(root, "origin"), "rev-parse", "main")).toBe(before);
+    expect(at(join(root, "origin"), "branch", "--list", "feat/x")).toBe("");
+  });
+
+  it("reports a push precondition to agents before committing any work", async () => {
+    const before = git("rev-parse", "HEAD");
+    git("switch", "-c", "feat/x", "--track", "origin/main");
+    writeFileSync(join(repo, "feature.txt"), "reviewed\n");
+    const result = await runFixture(["commit", "--all", "-m", "feature", "--push", "--yes", "--agent"], { root, cwd: repo });
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      status: "failed",
+      error: { code: "precondition_failed", message: expect.stringContaining("origin/main") },
+      effects: { completed: [], pending: [], uncertain: [] },
+    });
+    expect(git("rev-parse", "HEAD")).toBe(before);
+    expect(at(join(root, "origin"), "branch", "--list", "feat/x")).toBe("");
   });
 });

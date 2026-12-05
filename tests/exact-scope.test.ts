@@ -82,10 +82,14 @@ test("14 amend consumes only the staged tree and keeps unrelated worktree change
   stage("two"); f.save("one", "unrelated\n"); const parents = f.git("rev-list", "--count", "HEAD");
   await exactCommit(["--amend"]); expect(contents("one").toString()).toBe("unrelated\n"); expect(f.git("rev-list", "--count", "HEAD")).toBe(parents);
 });
-test("15 commit push honors the publish remote and own branch instead of comparison upstream", async () => {
+test("15 an explicit commit push honors the publish remote when the upstream is aliased", async () => {
   const origin = f.remote("origin"); const fork = f.remote("fork"); f.git("push", "-u", "origin", "main"); const base = f.head();
   f.git("checkout", "-b", "feature"); f.git("config", "branch.feature.remote", "origin"); f.git("config", "branch.feature.merge", "refs/heads/main"); f.git("config", "branch.feature.pushRemote", "fork");
-  stage(); const intended = f.tree(); expect((await f.commit("--push")).exitCode).toBe(0);
+  stage(); const intended = f.tree();
+  const implicit = await f.commit("--push");
+  expect(implicit.exitCode).toBe(1); expect(implicit.stderr).toContain("origin/main");
+  expect(f.head()).toBe(base); expect(fork("for-each-ref", "--format=%(refname)")).toBe("");
+  expect((await f.commit("--push", "--branch", "feature")).exitCode).toBe(0);
   expect(origin("rev-parse", "main")).toBe(base); expect(fork("rev-parse", "feature^{tree}")).toBe(intended); expect(fork("for-each-ref", "--format=%(refname)")).toBe("refs/heads/feature");
 });
 test("16 detached HEAD commits stay local and push refuses without publishing", async () => {

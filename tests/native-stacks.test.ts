@@ -85,6 +85,19 @@ describe("stacked merges", () => {
     expect(payload.cleanupSkipped).toContain("ggh sync");
   });
 
+  it("reports an uncertain effect when GitHub stops confirming a stacked merge", async () => {
+    const result = await runFixture(["pr", "merge", "42", "--squash", "--yes", "--agent"], { root, cwd: repo, responses: [
+      { prefix: ["pr", "view", "42"], stdout: JSON.stringify(detail) }, lookup,
+      { prefix: [...stackApi, "-X", "PUT"], stdout: JSON.stringify({ status: "pending", details: { uuid: "req-1" } }) },
+      { prefix: [...stackApi, "repos/fixture/repo/pulls/42/merge-async/req-1"], exitCode: 1, stderr: "connection reset" },
+    ] });
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      status: "failed", result: { outcome: "unknown", mergeRequestId: "req-1" },
+      error: { code: "outcome_uncertain" }, effects: { completed: [], pending: [], uncertain: ["merge_pull_request"] },
+    });
+  });
+
   it("names the PRs below in the terminal preview", async () => {
     const result = await runFixture(["pr", "merge", "42", "--squash", "--dry-run"], { root, cwd: repo, responses: [
       { prefix: ["pr", "view", "42"], stdout: JSON.stringify(detail) }, lookup,

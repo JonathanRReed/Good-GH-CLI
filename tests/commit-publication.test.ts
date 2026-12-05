@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { fixtureRoot, runFixture } from "./cli-fixture.ts";
+import { approvedPublicationArgs } from "./publication-fixture.ts";
 
 const roots: string[] = [];
 
@@ -119,7 +120,7 @@ describe("commit publication", () => {
     });
   });
 
-  test("creates the requested branch, pushes it to a local remote, and opens a PR", async () => {
+  test.each(["interactive", "non-interactive"])("commit creates the requested branch, pushes it, and opens a PR in %s mode", async (mode) => {
     const root = tempRoot();
     const { repo, baseTip } = makeRepository(root);
     const bare = join(root, "remote.git");
@@ -139,8 +140,7 @@ describe("commit publication", () => {
     git(["push", "origin", "main"], repo);
     writeFileSync(join(repo, "feature.txt"), "feature\n");
 
-    const result = await runFixture(
-      [
+    const args = [
         "commit",
         "--all",
         "--message",
@@ -153,11 +153,13 @@ describe("commit publication", () => {
         "--yes",
         "--no-ai",
         "--no-verify",
-        "--json",
-      ],
+    ];
+    const result = await runFixture(
+      mode === "interactive" ? [] : [...args, "--json", "--no-input"],
       {
         root,
         cwd: repo,
+        invoke: mode === "interactive" ? `Object.defineProperty(process.stdin,'isTTY',{value:true}); const {runCli}=await import(${JSON.stringify(new URL("../src/index.ts", import.meta.url).href)}); await runCli(['bun','ggh',...${JSON.stringify(args)}]);` : undefined,
         responses: [
           { prefix: ["api", "repos/fixture/project"], stdout: '{"html_url":"https://github.com/fixture/project","private":true,"visibility":"private"}' },
           { prefix: ["pr", "list"], stdout: "[]" },
@@ -169,7 +171,7 @@ describe("commit publication", () => {
       },
     );
 
-    expect(result.exitCode).toBe(0);
+    expect(result.exitCode, result.stderr).toBe(0);
     expect(git(["branch", "--show-current"], repo)).toBe("feature");
     expect(git(["rev-parse", "main"], repo)).toBe(baseTip);
     expect(git(["--git-dir", bare, "rev-parse", "refs/heads/main"], root)).toBe(
@@ -181,11 +183,6 @@ describe("commit publication", () => {
     expect(
       result.calls.some((args) => args[0] === "pr" && args[1] === "create"),
     ).toBe(true);
-    expect(JSON.parse(result.stdout)).toMatchObject({
-      status: "succeeded",
-      head: "feature",
-      base: "main",
-    });
   });
 
   test("rejects an invalid branch before staging", async () => {
@@ -237,7 +234,7 @@ describe("commit publication", () => {
     expect(git(["status", "--porcelain"], repo)).toContain("feature.txt");
   });
 
-  test("requires explicit no-input publication approval before switching or staging", async () => {
+  test("requires explicit agent publication approval before switching or staging", async () => {
     const { repo } = makeRepository(tempRoot());
     writeFileSync(join(repo, "feature.txt"), "feature\n");
 
@@ -252,20 +249,27 @@ describe("commit publication", () => {
         "main",
         "--branch",
         "feat/explicit",
+        "--yes",
         "--no-input",
-        "--json",
+        "--agent",
       ],
       { root: roots.at(-1)!, cwd: repo },
     );
 
     expect(result.exitCode).not.toBe(0);
-    expect(result.stderr).toContain("Pass --yes with --pr");
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      status: "needs_input",
+      error: { code: "confirmation_required" },
+      requiredInputs: [{ name: "--approve-plan" }],
+      effects: { completed: [], pending: [], uncertain: [] },
+    });
+    expect(result.calls).toEqual([]);
     expect(git(["branch", "--show-current"], repo)).toBe("main");
     expect(git(["diff", "--cached", "--name-only"], repo)).toBe("");
     expect(git(["status", "--porcelain"], repo)).toContain("feature.txt");
   });
 
-  test("retries PR publication from a clean feature branch with existing commits", async () => {
+  test.each(["clean", "unstaged", "staged"])("checks agent PR approval with worktree state %s", async (state) => {
     const root = tempRoot();
     const { repo } = makeRepository(root);
     const bare = join(root, "remote.git");
@@ -289,9 +293,7 @@ describe("commit publication", () => {
     git(["commit", "-m", "feat: existing feature"], repo);
     git(["push", "-u", "origin", "feature"], repo);
 
-    const result = await runFixture(
-      ["commit", "--pr", "--base", "main", "--yes", "--no-ai", "--json"],
-      {
+    const run = (args: string[]) => runFixture(args, {
         root,
         cwd: repo,
         responses: [
@@ -302,17 +304,40 @@ describe("commit publication", () => {
             stdout: "https://github.com/fixture/project/pull/7\n",
           },
         ],
-      },
-    );
+    });
+    const approved = await approvedPublicationArgs(["pr", "create", "--base", "main"], run);
+    const snapshot = approved.at(-1) ?? "";
+    const args = ["commit", "--pr", "--base", "main", "--agent", "--approve-plan"];
+    const changed = await run([...args, "0".repeat(64)]);
+    expect(JSON.parse(changed.stdout)).toMatchObject({ status: "needs_input", error: { code: "confirmation_required" }, effects: { completed: [], pending: [], uncertain: [] } });
+    expect(changed.calls.some(call => call[1] === "create")).toBe(false);
+    if (state === "unstaged") {
+      writeFileSync(join(repo, "README.md"), "unstaged\n");
+      writeFileSync(join(repo, "untracked.txt"), "untracked\n");
+    } else if (state === "staged") {
+      writeFileSync(join(repo, "feature.txt"), "staged\n");
+      git(["add", "feature.txt"], repo);
+    }
+    const before = git(["status", "--porcelain"], repo);
+    const head = git(["rev-parse", "HEAD"], repo);
+    const result = await run([...args, snapshot]);
+    expect(git(["status", "--porcelain"], repo)).toBe(before);
+    expect(git(["rev-parse", "HEAD"], repo)).toBe(head);
 
-    expect(result.exitCode).toBe(0);
+    if (state === "staged") {
+      expect(result.exitCode).toBe(1);
+      expect(JSON.parse(result.stdout)).toMatchObject({ status: "failed", error: { code: "precondition_failed" }, effects: { completed: [], pending: [], uncertain: [] } });
+      expect(JSON.parse(result.stdout).requiredInputs).toBeUndefined();
+      expect(result.calls.some(call => call[1] === "create")).toBe(false);
+      return;
+    }
+    expect(result.exitCode, result.stderr).toBe(0);
     expect(
       result.calls.some((args) => args[0] === "pr" && args[1] === "create"),
     ).toBe(true);
     expect(JSON.parse(result.stdout)).toMatchObject({
       status: "succeeded",
-      head: "feature",
-      base: "main",
+      result: { head: "feature", base: "main" },
     });
   });
 

@@ -72,6 +72,14 @@ test("status separates base, upstream, push remote and local fetch timestamp", a
   expect(JSON.parse(result.stdout).result).toMatchObject({ upstream: "origin/main", push: "fork/main", base: "release", fetchedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) });
 });
 
+test.each(["simple", "upstream"])("agent status reports no implicit push target for a differently named upstream with push.default=%s", async (mode) => {
+  git("switch", "-c", "feat/x", "--track", "origin/main");
+  git("config", "push.default", mode);
+  const result = await runFixture(["status", "--agent"], { root, cwd: repo });
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout)).toMatchObject({ status: "succeeded", result: { branch: "feat/x", upstream: "origin/main", push: null } });
+});
+
 test("unborn and detached HEAD identities remain explicit", async () => {
   git("checkout", "--detach");
   let result = await runFixture(["status", "--agent"], { root, cwd: repo });
