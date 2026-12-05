@@ -9,7 +9,7 @@ import { fixtureRoot, runFixture } from "./cli-fixture.ts";
 function pr(overrides: Partial<InboxPullRequestData> = {}): InboxPullRequestData {
   return {
     repo: "fixture/example", number: 7, title: "Fix", url: "https://github.com/fixture/example/pull/7", draft: false, author: "fixture",
-    updatedAt: "2026-10-28T00:00:00Z", headRefName: "fix-ci", baseRefName: "main", defaultBranch: "main", checks: "SUCCESS", reviewDecision: "APPROVED", mergeable: "MERGEABLE", mergeQueue: null,
+    updatedAt: "2026-10-28T00:00:00Z", headRefName: "fix-ci", baseRefName: "main", defaultBranch: "main", checks: "SUCCESS", reviewDecision: "APPROVED", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", mergeQueue: null,
     ...overrides,
   };
 }
@@ -27,15 +27,29 @@ describe("inbox classification", () => {
     expect(classifyAuthored(pr())).toEqual({ section: "readyToMerge", reasons: ["approved", "checks_passing", "mergeable"] });
     expect(classifyAuthored(pr({ reviewDecision: null, checks: null }))).toEqual({ section: "readyToMerge", reasons: ["no_review_required", "no_checks", "mergeable"] });
     expect(classifyAuthored(pr({ reviewDecision: "REVIEW_REQUIRED", checks: "PENDING", mergeQueue: { position: 2 } }))).toEqual({ section: "readyToMerge", reasons: ["merge_queue"] });
-    for (const waiting of [{ reviewDecision: "REVIEW_REQUIRED" }, { checks: "PENDING" }, { checks: "EXPECTED" }, { checks: "UNKNOWN" }, { mergeable: "UNKNOWN" }, { draft: true }]) {
+    for (const waiting of [
+      { reviewDecision: "REVIEW_REQUIRED" },
+      { checks: "PENDING" },
+      { checks: "EXPECTED" },
+      { checks: "UNKNOWN" },
+      { mergeable: "UNKNOWN" },
+      { mergeStateStatus: "BLOCKED" },
+      { mergeStateStatus: "BEHIND" },
+      { mergeStateStatus: "DIRTY" },
+      { mergeStateStatus: "UNKNOWN" },
+      { draft: true },
+    ]) {
       expect(classifyAuthored(pr(waiting))).toEqual({ section: null, reasons: [] });
     }
+    expect(classifyAuthored(pr({ mergeStateStatus: "HAS_HOOKS" })).section).toBe("readyToMerge");
+    expect(classifyAuthored(pr({ mergeStateStatus: "UNSTABLE" })).section).toBe("readyToMerge");
   });
 
   it("builds bounded, read-only search queries with an owner or repo filter", () => {
     const query = inboxQuery(10, "acme/demo");
     expect(query).toContain("review-requested:@me");
     expect(query).toContain("author:@me");
+    expect(query).toContain("mergeStateStatus");
     expect(query).toContain("repo:acme/demo");
     expect(query).toContain("first: 10");
     expect(query).toContain(`first: ${authoredFirst(10)}`);
@@ -103,7 +117,7 @@ function node(number: number, repo: string, fields: Record<string, unknown> = {}
   return {
     number, title: `PR ${number}`, url: `https://github.com/${repo}/pull/${number}`, isDraft: false, updatedAt: "2026-10-28T00:00:00Z",
     headRefName: `b${number}`, baseRefName: "main", repository: { nameWithOwner: repo, defaultBranchRef: { name: "main" } }, author: { login: "fixture" },
-    reviewDecision: null, mergeable: "MERGEABLE", mergeQueueEntry: null, commits: { nodes: [{ commit: { statusCheckRollup: checks === null ? null : { state: checks } } }] },
+    reviewDecision: null, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", mergeQueueEntry: null, commits: { nodes: [{ commit: { statusCheckRollup: checks === null ? null : { state: checks } } }] },
     ...rest,
   };
 }
@@ -165,7 +179,7 @@ describe("ggh inbox", () => {
     expect(readyToMerge.items.map((item: { number: number; reasons: string[] }) => [item.number, item.reasons])).toEqual([[9, ["approved", "checks_passing", "mergeable"]], [10, ["merge_queue"]], [11, ["no_review_required", "no_checks", "mergeable"]]]);
     expect(readyToMerge.items[1]).toMatchObject({ mergeQueue: { position: 2 }, next: ["ggh pr view 10 -R other/lib"] });
     expect(readyToMerge.items[0].next).toEqual(["ggh pr merge 9 -R other/lib"]);
-    expect(Object.keys(readyToMerge.items[0]).sort()).toEqual(["author", "baseRefName", "checks", "defaultBranch", "draft", "headRefName", "local", "mergeQueue", "mergeable", "next", "number", "reasons", "repo", "reviewDecision", "title", "updatedAt", "url"]);
+    expect(Object.keys(readyToMerge.items[0]).sort()).toEqual(["author", "baseRefName", "checks", "defaultBranch", "draft", "headRefName", "local", "mergeQueue", "mergeStateStatus", "mergeable", "next", "number", "reasons", "repo", "reviewDecision", "title", "updatedAt", "url"]);
     // Only auth and one GraphQL query; nothing that writes.
     expect(receipt.calls.filter(call => call[0] !== "auth")).toEqual([["api", "graphql", "--hostname", "github.com", "--include", "--input", "-"]]);
     expect(receipt.inputs).toHaveLength(1);
@@ -299,12 +313,66 @@ describe("ggh inbox", () => {
     expect(exact.stderr).not.toContain("maximum");
   });
 
+  it("excludes BLOCKED, BEHIND, DIRTY, and UNKNOWN mergeStateStatus PRs from readyToMerge", async () => {
+    const body = {
+      data: {
+        viewer: { login: "fixture" },
+        review: { issueCount: 0, nodes: [] },
+        authored: {
+          issueCount: 5,
+          nodes: [
+            node(20, "fixture/example", { reviewDecision: "APPROVED", mergeStateStatus: "CLEAN" }),
+            node(21, "fixture/example", { reviewDecision: "APPROVED", mergeStateStatus: "BLOCKED" }),
+            node(22, "fixture/example", { reviewDecision: "APPROVED", mergeStateStatus: "BEHIND" }),
+            node(23, "fixture/example", { reviewDecision: "APPROVED", mergeStateStatus: "DIRTY" }),
+            node(24, "fixture/example", { reviewDecision: "APPROVED", mergeStateStatus: "UNKNOWN" }),
+          ],
+        },
+        rateLimit,
+      },
+    };
+    const receipt = await inbox(["--json"], body);
+    expect(receipt.exitCode, receipt.stderr).toBe(0);
+    const result = JSON.parse(receipt.stdout);
+    expect(result.sections.readyToMerge.items.map((item: { number: number }) => item.number)).toEqual([20]);
+    expect(result.waiting).toBe(4);
+  });
+
+  it("includes auth preflight in the 20-second inbox deadline", async () => {
+    const receipt = await runFixture([], {
+      root,
+      responses: [{ prefix: ["api", "graphql"], stdout: JSON.stringify(fullResponse) }],
+      invoke: `
+        let now = 1000;
+        let authFinished = false;
+        const origNow = performance.now.bind(performance);
+        const origSpawn = Bun.spawn;
+        Bun.spawn = (argv, options) => {
+          const proc = origSpawn(argv, options);
+          if (argv[0] === "gh" && argv[1] === "auth" && argv[2] === "status") {
+            return { ...proc, exited: proc.exited.then((code) => { authFinished = true; now += 21_000; return code; }) };
+          }
+          return proc;
+        };
+        performance.now = () => authFinished ? now : origNow();
+        const { runCli } = await import(${JSON.stringify(entry)});
+        await runCli(["bun", "ggh", "inbox", "--json"]);
+      `,
+    });
+    expect(receipt.exitCode).toBe(1);
+    expect(receipt.calls.filter(call => call[0] === "api")).toEqual([]);
+    const result = JSON.parse(receipt.stdout);
+    expect(result.sections.readyToMerge).toEqual({ state: "unavailable", reason: "deadline" });
+  });
+
   it("advertises its result schema to agents", async () => {
     const receipt = await runFixture(["agent", "schema"], { root });
     expect(receipt.exitCode, receipt.stderr).toBe(0);
     const schema = JSON.parse(receipt.stdout);
     expect(schema.coreResultSchemas.inbox.commandPaths).toEqual([["inbox"]]);
     expect(schema.coreResultSchemas.inbox.schema.properties.sections.required).toEqual(["reviewRequested", "needsFix", "readyToMerge"]);
+    const prSchema = schema.coreResultSchemas.inbox.schema.properties.sections.properties.readyToMerge.oneOf[0].properties.items.items;
+    expect(prSchema.required).toContain("mergeStateStatus");
   });
 });
 

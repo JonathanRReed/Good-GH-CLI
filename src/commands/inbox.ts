@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import { requireAuth } from "../services/github.ts";
-import { INBOX_SECTIONS, readInbox, validInboxFilter, type InboxPullRequest, type InboxResult, type InboxSectionName } from "../services/inbox.ts";
+import { INBOX_DEADLINE_MS, INBOX_SECTIONS, readInbox, validInboxFilter, type InboxPullRequest, type InboxResult, type InboxSectionName } from "../services/inbox.ts";
 import { readProjectIndex } from "../services/projects/index-store.ts";
 import type { ProjectIndexFile } from "../services/projects/types.ts";
 import { fitProjectLine, shortPath } from "../services/projects/view.ts";
@@ -63,13 +63,15 @@ export function registerInboxCommand(program: Command): void {
       if (!/^\d+$/.test(requested) || Number(requested) < 1) { fail(`Invalid --limit ${JSON.stringify(requested)}. Use a whole number from 1 to 50.`, { code: "invalid_arguments" }); return; }
       let limit = Number(requested);
       if (limit > 50) { p.log.warn(`--limit ${limit} is above the maximum of 50; showing 50 per section.`); limit = 50; }
-      if (!(await requireAuth())) return;
+      const startedAt = performance.now();
+      if (!(await requireAuth(INBOX_DEADLINE_MS))) return;
       // A broken index costs the cross-reference, not the inbox.
       let index: Pick<ProjectIndexFile, "clones" | "updatedAt"> = { clones: [], updatedAt: new Date(0).toISOString() };
       try { index = readProjectIndex(); } catch (error) { p.log.warn(error instanceof Error ? error.message : String(error)); }
       const s = p.spinner();
       s.start("Reading your pull request inbox...");
-      const result = await readInbox({ limit, filter, clones: index.clones, indexedAt: index.updatedAt });
+      const remainingMs = Math.max(0, INBOX_DEADLINE_MS - (performance.now() - startedAt));
+      const result = await readInbox({ limit, filter, clones: index.clones, indexedAt: index.updatedAt, deadlineMs: remainingMs });
       // JSON output suppresses the warning, so the payload says it too.
       if (limit < Number(requested)) result.requestedLimit = Number(requested);
       const failures = INBOX_SECTIONS.flatMap(name => { const section = result.sections[name]; return section.state === "unavailable" ? [section.reason] : []; });

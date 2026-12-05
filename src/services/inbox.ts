@@ -36,6 +36,8 @@ export interface InboxPullRequestData {
   reviewDecision: string | null;
   /** MERGEABLE, CONFLICTING, or UNKNOWN while GitHub computes it. */
   mergeable: string;
+  /** CLEAN, HAS_HOOKS, UNSTABLE, BLOCKED, BEHIND, DIRTY, DRAFT, or UNKNOWN. */
+  mergeStateStatus: string;
   mergeQueue: { position: number | null } | null;
   /** Review requests only. */
   request?: { direct: boolean; teams: string[] };
@@ -83,7 +85,9 @@ export interface InboxOptions {
   reserve?: number;
 }
 
-const PR_FIELDS = "number title url isDraft updatedAt headRefName baseRefName repository { nameWithOwner defaultBranchRef { name } } author { login } reviewDecision mergeable mergeQueueEntry { position } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }";
+export const INBOX_DEADLINE_MS = 20_000;
+const BLOCKED_MERGE_STATES = new Set(["BLOCKED", "BEHIND", "DIRTY", "UNKNOWN", "DRAFT"]);
+const PR_FIELDS = "number title url isDraft updatedAt headRefName baseRefName repository { nameWithOwner defaultBranchRef { name } } author { login } reviewDecision mergeable mergeStateStatus mergeQueueEntry { position } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }";
 const REQUEST_FIELDS = "reviewRequests(first: 10) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { combinedSlug } } } }";
 const FILTER = /^[A-Za-z0-9][\w-]*(?:\/[\w.-]+)?$/;
 const v = responseValidators({ label: "inbox" });
@@ -115,7 +119,7 @@ export function classifyAuthored(pr: InboxPullRequestData): { section: Exclude<I
   // A null decision means the base branch requires no review.
   const review: InboxReason | undefined = pr.reviewDecision === "APPROVED" ? "approved" : pr.reviewDecision === null ? "no_review_required" : undefined;
   const checks: InboxReason | undefined = pr.checks === "SUCCESS" ? "checks_passing" : pr.checks === null ? "no_checks" : undefined;
-  if (!pr.draft && review && checks && pr.mergeable === "MERGEABLE") return { section: "readyToMerge", reasons: [review, checks, "mergeable"] };
+  if (!pr.draft && review && checks && pr.mergeable === "MERGEABLE" && !BLOCKED_MERGE_STATES.has(pr.mergeStateStatus)) return { section: "readyToMerge", reasons: [review, checks, "mergeable"] };
   return { section: null, reasons: [] };
 }
 
@@ -188,6 +192,7 @@ function parsePullRequest(value: unknown, viewer: string | null, degraded: boole
     checks: degraded ? "UNKNOWN" : rollup === null || rollup === undefined ? null : v.string(v.object(rollup).state),
     reviewDecision: row.reviewDecision === null ? null : v.string(row.reviewDecision),
     mergeable: degraded ? "UNKNOWN" : v.string(row.mergeable),
+    mergeStateStatus: degraded || row.mergeStateStatus === undefined || row.mergeStateStatus === null ? "UNKNOWN" : v.string(row.mergeStateStatus),
     mergeQueue: queue ? { position: v.nullableNumber(queue.position ?? null) } : null,
   };
   if (requests) {
@@ -235,7 +240,7 @@ function section(page: SearchPage, items: InboxPullRequest[], limit: number, tot
 }
 
 export async function readInbox(options: InboxOptions = {}): Promise<InboxResult> {
-  const deadline = performance.now() + (options.deadlineMs ?? 20_000);
+  const deadline = performance.now() + (options.deadlineMs ?? INBOX_DEADLINE_MS);
   const limit = Math.max(1, Math.min(options.limit ?? 10, 50));
   const host = getActiveHost().toLowerCase();
   const clones = options.clones ?? [];
@@ -245,6 +250,7 @@ export async function readInbox(options: InboxOptions = {}): Promise<InboxResult
     local: { indexedAt: options.indexedAt ?? new Date(0).toISOString(), clones: clones.length }, requests: 0, cost: 0,
   };
   try {
+    if (performance.now() >= deadline) throw new Error("deadline");
     const auth = await getGitHubAuthStatus(host, false, Math.max(1, deadline - performance.now()));
     if (!auth.authenticated || !auth.login) throw new Error("GitHub authentication unavailable");
     result.login = auth.login;

@@ -709,6 +709,7 @@ Coverage: Partial field schemas. Optional fields vary by outcome. Other command 
 | `result.sections.reviewRequested [oneOf 1].items[].checks` | string / null | yes |  | Head commit rollup. Null means no checks; UNKNOWN means GitHub did not return it. |
 | `result.sections.reviewRequested [oneOf 1].items[].reviewDecision` | string / null | yes |  | Null means the base branch requires no review. |
 | `result.sections.reviewRequested [oneOf 1].items[].mergeable` | `["MERGEABLE","CONFLICTING","UNKNOWN"]` | yes |  |  |
+| `result.sections.reviewRequested [oneOf 1].items[].mergeStateStatus` | `["BEHIND","BLOCKED","CLEAN","DIRTY","DRAFT","HAS_HOOKS","UNKNOWN","UNSTABLE"]` | yes |  |  |
 | `result.sections.reviewRequested [oneOf 1].items[].mergeQueue` | varies | yes |  |  |
 | `result.sections.reviewRequested [oneOf 1].items[].mergeQueue [anyOf 1]` | null | yes |  |  |
 | `result.sections.reviewRequested [oneOf 1].items[].mergeQueue [anyOf 2]` | object | yes |  |  |
@@ -755,6 +756,7 @@ Coverage: Partial field schemas. Optional fields vary by outcome. Other command 
 | `result.sections.needsFix [oneOf 1].items[].checks` | string / null | yes |  | Head commit rollup. Null means no checks; UNKNOWN means GitHub did not return it. |
 | `result.sections.needsFix [oneOf 1].items[].reviewDecision` | string / null | yes |  | Null means the base branch requires no review. |
 | `result.sections.needsFix [oneOf 1].items[].mergeable` | `["MERGEABLE","CONFLICTING","UNKNOWN"]` | yes |  |  |
+| `result.sections.needsFix [oneOf 1].items[].mergeStateStatus` | `["BEHIND","BLOCKED","CLEAN","DIRTY","DRAFT","HAS_HOOKS","UNKNOWN","UNSTABLE"]` | yes |  |  |
 | `result.sections.needsFix [oneOf 1].items[].mergeQueue` | varies | yes |  |  |
 | `result.sections.needsFix [oneOf 1].items[].mergeQueue [anyOf 1]` | null | yes |  |  |
 | `result.sections.needsFix [oneOf 1].items[].mergeQueue [anyOf 2]` | object | yes |  |  |
@@ -801,6 +803,7 @@ Coverage: Partial field schemas. Optional fields vary by outcome. Other command 
 | `result.sections.readyToMerge [oneOf 1].items[].checks` | string / null | yes |  | Head commit rollup. Null means no checks; UNKNOWN means GitHub did not return it. |
 | `result.sections.readyToMerge [oneOf 1].items[].reviewDecision` | string / null | yes |  | Null means the base branch requires no review. |
 | `result.sections.readyToMerge [oneOf 1].items[].mergeable` | `["MERGEABLE","CONFLICTING","UNKNOWN"]` | yes |  |  |
+| `result.sections.readyToMerge [oneOf 1].items[].mergeStateStatus` | `["BEHIND","BLOCKED","CLEAN","DIRTY","DRAFT","HAS_HOOKS","UNKNOWN","UNSTABLE"]` | yes |  |  |
 | `result.sections.readyToMerge [oneOf 1].items[].mergeQueue` | varies | yes |  |  |
 | `result.sections.readyToMerge [oneOf 1].items[].mergeQueue [anyOf 1]` | null | yes |  |  |
 | `result.sections.readyToMerge [oneOf 1].items[].mergeQueue [anyOf 2]` | object | yes |  |  |
