@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { run } from "../utils/exec.ts";
 import { getRepoRoot, getRemotes } from "./git/branch.ts";
 import { checkoutForReview, worktreeList } from "./git/worktree.ts";
+import { markGghCheckout } from "./git/provenance.ts";
 import { gh, parseGitHubRepositoryNameWithOwnerFromRemoteUrl, parseRepoFlag } from "./github/client.ts";
 import { getReviewThreads } from "./github/review-threads.ts";
 import { recordCompletedEffect, setFlags } from "./runtime.ts";
@@ -38,8 +39,8 @@ export async function resolveReview(number: number, cwd = process.cwd()): Promis
   const target = parseRepoFlag(`${url.host}/${match[1]}/${match[2]}`);
   if (!target) throw new Error("Invalid PR repository.");
   const requested = parseRepoFlag();
-  if (requested && requested.repoArg.toLowerCase() !== target.repoArg.toLowerCase()) throw new Error("PR and repository targets disagree.");
-  setFlags({ repo: target.repoArg });
+  if (requested && (requested.host !== target.host || requested.nameWithOwner.toLowerCase() !== target.nameWithOwner.toLowerCase())) throw new Error("PR and repository targets disagree.");
+  if (!requested) setFlags({ repo: target.repoArg });
   return { pr: { number, url: value.url, host: target.host, owner: target.owner, repo: target.repo }, headSha: value.headRefOid, baseSha: value.baseRefOid };
 }
 
@@ -48,6 +49,36 @@ async function mainCheckout(cwd?: string): Promise<string> {
   const root = await getRepoRoot(cwd);
   const main = (await worktreeList(root).catch(() => []))[0];
   return main && !main.isBare && existsSync(main.path) ? main.path : root;
+}
+
+async function fetchReviewRevisions(snapshot: ReviewSnapshot, cwd: string): Promise<void> {
+  const { pr, headSha, baseSha } = snapshot;
+  let source: string | undefined;
+  for (const remote of await getRemotes(cwd)) {
+    const urls = await run("git", ["config", "--get-all", `remote.${remote}.url`], { cwd, reject: false });
+    const parsed = parseGitHubRepositoryNameWithOwnerFromRemoteUrl(urls.stdout.trim().split("\n")[0] ?? "");
+    const identity = typeof parsed === "string" ? `github.com/${parsed}` : parsed ? `${parsed.host}/${parsed.nameWithOwner}` : "";
+    if (identity.toLowerCase() === `${pr.host}/${pr.owner}/${pr.repo}`.toLowerCase()) { source = remote; break; }
+  }
+  if (!source) throw new Error("The PR repository must match a local Git remote. Run review from its clone.");
+  // Fetch immutable revisions, without moving a user branch or writing FETCH_HEAD, unless both are already local.
+  const present = await Promise.all([headSha, baseSha].map(async sha => (await run("git", ["cat-file", "-e", `${sha}^{commit}`], { cwd, reject: false })).exitCode === 0));
+  if (!present.every(Boolean)) {
+    await run("git", ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", source, headSha, baseSha], { cwd, env: { GIT_TERMINAL_PROMPT: "0" } });
+    recordCompletedEffect("review_objects_fetched");
+  }
+}
+
+export async function checkoutPullRequestWorktree(number: number): Promise<void> {
+  const cwd = await getRepoRoot();
+  const branch = `pr-${number}`;
+  const path = join(cwd, ".worktrees", branch);
+  if (existsSync(path)) throw new Error(`Refusing to replace existing directory '${path}'. Move or remove it before retrying.`);
+  const snapshot = await resolveReview(number, cwd);
+  await fetchReviewRevisions(snapshot, cwd);
+  await run("git", ["-c", "core.hooksPath=", "worktree", "add", "-b", branch, "--", path, snapshot.headSha], { cwd });
+  recordCompletedEffect("review_checkout_created");
+  await markGghCheckout(path);
 }
 
 export async function prepareReview(input: {
@@ -61,20 +92,7 @@ export async function prepareReview(input: {
   const previous = since === "last" ? readReviewMark(key) : undefined;
   if (since === "last" && !previous) throw new Error(`No local review mark for PR #${pr.number}. Review it first, then use --mark.`);
   const fromHead = previous?.reviewedHead ?? since;
-  let source: string | undefined;
-  for (const remote of await getRemotes(cwd)) {
-    const url = await run("git", ["config", "--get", `remote.${remote}.url`], { cwd });
-    const parsed = parseGitHubRepositoryNameWithOwnerFromRemoteUrl(url.stdout.trim());
-    const identity = typeof parsed === "string" ? `github.com/${parsed}` : parsed ? `${parsed.host}/${parsed.nameWithOwner}` : "";
-    if (identity.toLowerCase() === `${pr.host}/${pr.owner}/${pr.repo}`.toLowerCase()) { source = remote; break; }
-  }
-  if (!source) throw new Error("The PR repository must match a local Git remote. Run review from its clone.");
-  // Fetch immutable revisions, without moving a user branch or writing FETCH_HEAD, unless both are already local.
-  const present = await Promise.all([headSha, baseSha].map(async sha => (await run("git", ["cat-file", "-e", `${sha}^{commit}`], { cwd, reject: false })).exitCode === 0));
-  if (!present.every(Boolean)) {
-    await run("git", ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", source, headSha, baseSha], { cwd, env: { GIT_TERMINAL_PROMPT: "0" } });
-    recordCompletedEffect("review_objects_fetched");
-  }
+  await fetchReviewRevisions(snapshot, cwd);
   if (fromHead && !isReviewSha(fromHead)) throw new Error("--since must be last or a full commit SHA.");
   if (fromHead) {
     const exists = await run("git", ["cat-file", "-e", `${fromHead}^{commit}`], { cwd, reject: false });

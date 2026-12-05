@@ -20,6 +20,34 @@ beforeAll(async () => {
   await git(["-C", repo, "commit", "-m", "base"]);
 });
 
+describe("Actions run targets", () => {
+  it("rejects invalid run IDs before checking auth", async () => {
+    for (const id of [...invalidIds, "9007199254740992"]) {
+      for (const args of [["run", "--", id], ["run", "rerun", "--yes", "--", id], ["run", "cancel", "--yes", "--", id]]) {
+        const result = await runFixture(["--agent", ...args], { root, cwd: repo });
+        expect(result.exitCode, args.join(" ")).toBe(1);
+        expect(JSON.parse(result.stdout)).toMatchObject({ error: { code: "invalid_arguments" } });
+        expect(result.calls, args.join(" ")).toEqual([]);
+      }
+    }
+  });
+
+  it("reads runs in an explicit repository outside a Git checkout", async () => {
+    const responses = [
+      { prefix: ["run", "view", "42"], stdout: JSON.stringify({ databaseId: 42, conclusion: "success", jobs: [] }) },
+      { prefix: ["run", "list"], stdout: "[]" },
+    ];
+    for (const args of [["run", "42"], ["run"]]) {
+      const result = await runFixture([...args, "-R", "fixture/repo", "--json"], { root, responses });
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual(args.length === 2 ? { run: { databaseId: 42, conclusion: "success" }, jobs: [], log: null, logStatus: "not_applicable" } : []);
+      const read = result.calls.find(call => call[0] === "run");
+      expect(read?.slice(-2)).toEqual(["--repo", "fixture/repo"]);
+      expect(read).not.toContain("--branch");
+    }
+  });
+});
+
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe("numeric issue and pull request targets", () => {

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { fixtureRoot, runFixture } from "./cli-fixture.ts";
 
 const root = fixtureRoot("ggh-json-mutations-");
@@ -19,7 +20,8 @@ beforeAll(async () => {
   await git(["-C", repo, "add", "."]);
   await git(["-C", repo, "commit", "-m", "base"]);
   await git(["init", "--bare", remote]);
-  await git(["-C", repo, "remote", "add", "origin", remote]);
+  await git(["-C", repo, "remote", "add", "origin", "https://github.com/fixture/repo.git"]);
+  await git(["-C", repo, "config", `url.${pathToFileURL(remote).href}.insteadOf`, "https://github.com/fixture/repo.git"]);
   await git(["-C", repo, "push", "origin", "HEAD:refs/pull/45/head"]);
 });
 
@@ -76,7 +78,11 @@ describe("JSON results for mutations", () => {
       expect(JSON.parse(result.stdout)).toMatchObject({ action: "checkout", number: 42 });
     }
 
-    const worktree = await runFixture(["pr", "45", "--worktree", "--json"], { root, cwd: repo });
+    const sha = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: repo }).stdout.toString().trim();
+    const worktree = await runFixture(["pr", "45", "--worktree", "--json"], {
+      root, cwd: repo,
+      responses: [{ prefix: ["pr", "view", "45"], stdout: JSON.stringify({ number: 45, url: "https://github.com/fixture/repo/pull/45", headRefOid: sha, baseRefOid: sha }) }],
+    });
     expect(worktree.exitCode).toBe(0);
     expect(JSON.parse(worktree.stdout)).toMatchObject({ action: "worktree", number: 45, branch: "pr-45", path: ".worktrees/pr-45" });
   });

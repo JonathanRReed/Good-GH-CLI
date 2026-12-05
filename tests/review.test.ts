@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { checkoutForReview } from "../src/services/git/worktree.ts";
 import { detectReviewEditor, editorInvocation, materializeReviewPairs } from "../src/services/review/editors.ts";
 import { detectReviewPager } from "../src/services/review/pager.ts";
@@ -68,7 +69,61 @@ async function review(input: { parent: string; repo: string; base: string; head:
   ` });
 }
 
+function legacyPrMenu(action: string, args: string[]): string {
+  return `
+    Object.defineProperty(process.stdin, 'isTTY', { value: true });
+    const { mock } = await import('bun:test');
+    const url = ${JSON.stringify(new URL("../src/utils/prompts.ts", import.meta.url).href)};
+    const prompts = await import(url);
+    mock.module(url, () => ({ ...prompts, selectMenu: async () => ${JSON.stringify(action)} }));
+    const { runCli } = await import(${JSON.stringify(new URL("../src/index.ts", import.meta.url).href)});
+    await runCli(['bun', 'ggh', 'pr', '42', ...${JSON.stringify(args)}]);
+  `;
+}
+
 describe("review checkout", () => {
+  test("legacy PR checkout and worktree actions preview without making changes", async () => {
+    const { repo, base } = await repository();
+    const details = { number: 42, title: "Review me", url: "https://github.com/fixture/repo/pull/42", headRefOid: base, baseRefOid: base };
+    for (const action of ["worktree", "checkout"]) {
+      const result = await runFixture([], { root, cwd: repo, responses: [
+        { prefix: ["pr", "view", "42"], stdout: JSON.stringify(details) },
+        { prefix: ["pr", "checkout", "42"] },
+      ], invoke: legacyPrMenu(action, ["--dry-run"]) });
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stderr).toContain("would checkout PR #42");
+      expect(result.calls.some(call => call[1] === "checkout")).toBe(false);
+      expect((await git(repo, ["branch", "--list", "pr-42"])).stdout.trim()).toBe("");
+      expect(existsSync(join(repo, ".worktrees", "pr-42"))).toBe(false);
+    }
+  });
+
+  test("legacy PR worktree uses the requested repo and preserves branches at an occupied destination", async () => {
+    const { parent, repo, base } = await repository();
+    const { repo: upstream, base: upstreamBase } = await repository();
+    const head = await commit(upstream, "the requested PR\n");
+    await git(upstream, ["update-ref", "refs/pull/42/head", head]);
+    const wrongHead = await commit(repo, "the origin PR\n");
+    await git(repo, ["update-ref", "refs/pull/42/head", wrongHead]);
+    await git(repo, ["remote", "add", "upstream", "https://github.com/other/project.git"]);
+    await git(repo, ["config", `url.${pathToFileURL(upstream).href}.insteadOf`, "https://github.com/other/project.git"]);
+    const responses = [{ prefix: ["pr", "view", "42"], stdout: JSON.stringify({ number: 42, title: "Review me", url: "https://github.com/other/project/pull/42", headRefOid: head, baseRefOid: upstreamBase }) }];
+    const worktree = join(repo, ".worktrees", "pr-42");
+    await git(repo, ["branch", "pr-42", base]);
+    mkdirSync(worktree, { recursive: true });
+    writeFileSync(join(worktree, "keep"), "leave this here\n");
+    const blocked = await runFixture([], { root: parent, cwd: repo, responses, invoke: legacyPrMenu("worktree", ["-R", "other/project"]) });
+    expect(blocked.exitCode).toBe(1);
+    expect((await git(repo, ["rev-parse", "pr-42"])).stdout.trim()).toBe(base);
+    expect(readFileSync(join(worktree, "keep"), "utf8")).toBe("leave this here\n");
+
+    rmSync(worktree, { recursive: true });
+    await git(repo, ["branch", "-m", "pr-42", "saved-pr-42"]);
+    const created = await runFixture([], { root: parent, cwd: repo, responses, invoke: legacyPrMenu("worktree", ["-R", "other/project"]) });
+    expect(created.exitCode, created.stderr).toBe(0);
+    expect((await git(worktree, ["rev-parse", "HEAD"])).stdout.trim()).toBe(head);
+    expect((await git(repo, ["rev-parse", "saved-pr-42"])).stdout.trim()).toBe(base);
+  });
   test("reuses a clean detached checkout, follows new heads and refuses tracked or untracked dirt", async () => {
     const { repo, base } = await repository();
     const path = join(repo, ".worktrees", "review-42");
