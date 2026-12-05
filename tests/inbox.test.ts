@@ -365,6 +365,66 @@ describe("ggh inbox", () => {
     expect(result.sections.readyToMerge).toEqual({ state: "unavailable", reason: "deadline" });
   });
 
+  it("threads the remaining auth timeout budget through the old-gh fallback path", async () => {
+    const clientModule = join(import.meta.dir, "..", "src", "services", "github", "client.ts");
+    const bounded = await runFixture([], {
+      root,
+      responses: [
+        { prefix: ["auth", "status"], stdout: "", exitCode: 1, stderr: "unknown flag: --json" },
+        { prefix: ["api", "user"], stdout: "fixture\n" },
+        { prefix: ["config", "get", "git_protocol"], stdout: "ssh\n" },
+      ],
+      invoke: `
+        const timeouts = [];
+        const origSetTimeout = globalThis.setTimeout;
+        globalThis.setTimeout = (fn, ms, ...rest) => {
+          if (typeof ms === "number") timeouts.push(ms);
+          return origSetTimeout(fn, ms, ...rest);
+        };
+        let now = 1000;
+        const origSpawn = Bun.spawn;
+        Bun.spawn = (argv, options) => {
+          const proc = origSpawn(argv, options);
+          if (argv[0] === "gh" && argv[1] === "auth") now += 1200;
+          if (argv[0] === "gh" && argv[1] === "api") now += 1500;
+          return proc;
+        };
+        performance.now = () => now;
+        const { getGitHubAuthStatus } = await import(${JSON.stringify(clientModule)});
+        const status = await getGitHubAuthStatus("github.com", true, 5000);
+        console.log(JSON.stringify({ status, timeouts }));
+      `,
+    });
+    expect(bounded.exitCode, bounded.stderr).toBe(0);
+    const parsed = JSON.parse(bounded.stdout) as { status: { authenticated: boolean; login?: string; protocol?: string }; timeouts: number[] };
+    expect(parsed.status).toMatchObject({ authenticated: true, login: "fixture", protocol: "ssh" });
+    expect(parsed.timeouts).toEqual([5000, 3800, 2300]);
+
+    const exhausted = await runFixture([], {
+      root,
+      responses: [
+        { prefix: ["auth", "status"], stdout: "", exitCode: 1, stderr: "unknown flag: --json" },
+        { prefix: ["api", "user"], stdout: "fixture\n" },
+      ],
+      invoke: `
+        let now = 1000;
+        const origSpawn = Bun.spawn;
+        Bun.spawn = (argv, options) => {
+          const proc = origSpawn(argv, options);
+          if (argv[0] === "gh" && argv[1] === "auth") now += 6000;
+          return proc;
+        };
+        performance.now = () => now;
+        const { getGitHubAuthStatus } = await import(${JSON.stringify(clientModule)});
+        const status = await getGitHubAuthStatus("github.com", true, 5000);
+        console.log(JSON.stringify(status));
+      `,
+    });
+    expect(exhausted.exitCode, exhausted.stderr).toBe(0);
+    expect(JSON.parse(exhausted.stdout)).toMatchObject({ authenticated: false, unreachable: expect.stringMatching(/timed out/i) });
+    expect(exhausted.calls.some((call) => call[0] === "api" && call[1] === "user")).toBe(false);
+  });
+
   it("advertises its result schema to agents", async () => {
     const receipt = await runFixture(["agent", "schema"], { root });
     expect(receipt.exitCode, receipt.stderr).toBe(0);

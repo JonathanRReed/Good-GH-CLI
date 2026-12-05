@@ -269,6 +269,10 @@ function getTools(): McpTool[] {
         } catch (err) {
           throw classifyGitHubError(err, "CI evidence");
         }
+        const fatal = result.runs.length === 0 && result.failures.length === 0
+          ? result.unavailable.find((item) => (item.source === "runs" || item.source === "run") && item.reason !== "No runs found for the PR head SHA.")
+          : undefined;
+        if (fatal) throw new Error(`Could not read CI evidence: ${fatal.reason}`);
         capCiEvidenceOutput(result, maxOutputBytes);
         return result;
       },

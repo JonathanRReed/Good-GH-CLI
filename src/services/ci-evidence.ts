@@ -76,7 +76,7 @@ export interface BoundedCiEvidence {
 }
 
 /** Bounds serialized CI evidence JSON to `maxBytes` using the same priority order as `ggh ci why --agent`. */
-export function capCiEvidenceOutput<T extends BoundedCiEvidence>(result: T, maxBytes: number, serialize: (value: T) => string = JSON.stringify): void {
+export function capCiEvidenceOutput<T extends BoundedCiEvidence>(result: T, maxBytes: number, serialize: (value: T) => string = JSON.stringify, limitName = "maxOutputBytes"): void {
   const bytes = () => Buffer.byteLength(serialize(result));
   const bytesTotal = bytes();
   if (bytesTotal <= maxBytes) return;
@@ -121,7 +121,7 @@ export function capCiEvidenceOutput<T extends BoundedCiEvidence>(result: T, maxB
       result.unavailable.pop();
       omitted.unavailable++;
     } else {
-      throw new Error("Target identity exceeds maxOutputBytes. Increase the total output budget.");
+      throw new Error(`Target identity exceeds ${limitName}. Increase the total output budget.`);
     }
   }
 }

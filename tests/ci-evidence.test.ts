@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { extractEvidence, needsFullJobLog } from "../src/services/ci-evidence.ts";
+import { capCiEvidenceOutput, extractEvidence, needsFullJobLog, type BoundedCiEvidence } from "../src/services/ci-evidence.ts";
 import { replayCli, type ReplayResponse } from "../bench/agent/replay.ts";
 import { rmSync } from "node:fs";
 import { fixtureRoot, runFixture, type FixtureResponse } from "./cli-fixture.ts";
@@ -312,5 +312,10 @@ describe("ci why walkthrough regressions", () => {
       if (flags.length) expect(JSON.parse(out.stdout).result).toMatchObject({ repository: "owner/repo", pr: { number: 7 } });
       else expect(out.stdout.split("\n")[0]).toContain("owner/repo PR #7");
     }
+  });
+
+  test("caps CI evidence with a parameterized renderer and error limit name", () => {
+    const sample: BoundedCiEvidence = { runs: [], failures: [], unavailable: [] };
+    expect(() => capCiEvidenceOutput(sample, 4, () => "0123456789", "--max-output-bytes")).toThrow("Target identity exceeds --max-output-bytes.");
   });
 });

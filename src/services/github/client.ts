@@ -347,9 +347,12 @@ export async function getGitHubAuthStatus(host = getActiveHost(), refresh = fals
 async function fetchAuthStatus(host: string, timeoutMs?: number): Promise<GitHubAccount> {
   const args = ["auth", "status", "--json", "hosts"];
   args.push("--hostname", host || "github.com");
+  const deadline = timeoutMs === undefined ? undefined : performance.now() + timeoutMs;
+  const remaining = () => (deadline === undefined ? undefined : Math.max(0, deadline - performance.now()));
+  if (timeoutMs !== undefined && timeoutMs <= 0) return { authenticated: false, host, unreachable: "gh auth status timed out" };
   let failure: string;
   try {
-    const { stdout, stderr, exitCode } = await ghGlobal(args, { reject: false, timeoutMs });
+    const { stdout, stderr, exitCode } = await ghGlobal(args, { reject: false, ...(timeoutMs === undefined ? {} : { timeoutMs: Math.max(1, Math.ceil(timeoutMs)) }) });
     failure = stderr.trim();
     if (stdout && stdout.trim()) {
       const parsed = JSON.parse(stdout);
@@ -381,11 +384,16 @@ async function fetchAuthStatus(host: string, timeoutMs?: number): Promise<GitHub
       }
     }
     if (exitCode !== 0 && /unknown flag: --json|unknown shorthand flag.*json|flag provided but not defined.*json/i.test(stderr)) {
-      const { stdout: login } = await ghGlobal(["api", "user", "--hostname", host, "--jq", ".login"]);
+      const apiBudget = remaining();
+      if (apiBudget !== undefined && apiBudget <= 0) return { authenticated: false, host, unreachable: "gh auth status timed out" };
+      const { stdout: login } = await ghGlobal(["api", "user", "--hostname", host, "--jq", ".login"], apiBudget === undefined ? {} : { timeoutMs: Math.max(1, Math.ceil(apiBudget)) });
       if (/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(login.trim())) {
         let protocol: "https" | "ssh" = "https";
-        const config = await ghGlobal(["config", "get", "git_protocol", "--host", host], { reject: false });
-        if (config.exitCode === 0 && config.stdout.trim() === "ssh") protocol = "ssh";
+        const configBudget = remaining();
+        if (configBudget === undefined || configBudget > 0) {
+          const config = await ghGlobal(["config", "get", "git_protocol", "--host", host], { reject: false, ...(configBudget === undefined ? {} : { timeoutMs: Math.max(1, Math.ceil(configBudget)) }) });
+          if (config.exitCode === 0 && config.stdout.trim() === "ssh") protocol = "ssh";
+        }
         cachedHost = host;
         return { authenticated: true, login: login.trim(), host, protocol };
       }

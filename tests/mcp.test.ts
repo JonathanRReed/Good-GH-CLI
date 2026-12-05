@@ -192,6 +192,37 @@ describe("MCP tool parity", () => {
     expect(inboxErr.content[0]?.text).toContain("502");
   });
 
+  it("returns isError: true from ggh_ci_why when the whole Actions read fails", async () => {
+    const headSha = "c".repeat(40);
+    const { messages } = await runCliMcp(
+      [
+        ...initRequests,
+        { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "ggh_ci_why", arguments: {} } },
+      ],
+      [
+        { prefix: ["pr", "view", "--json", "number,url,headRefOid,statusCheckRollup"], stdout: JSON.stringify({ number: 12, url: "https://github.com/fixture/repo/pull/12", headRefOid: headSha, statusCheckRollup: [] }) },
+        { prefix: ["api", `repos/{owner}/{repo}/actions/runs?head_sha=${headSha}&per_page=100&page=1`], exitCode: 1, stderr: "HTTP 403: Resource not accessible by integration" },
+      ],
+    );
+    const ciWhy = messages.find((m) => m.id === 2)?.result as { isError?: boolean; content: Array<{ text: string }> };
+    expect(ciWhy.isError).toBe(true);
+    expect(ciWhy.content[0]?.text).toContain("HTTP 403");
+
+    const empty = await runCliMcp(
+      [
+        ...initRequests,
+        { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "ggh_ci_why", arguments: {} } },
+      ],
+      [
+        { prefix: ["pr", "view", "--json", "number,url,headRefOid,statusCheckRollup"], stdout: JSON.stringify({ number: 12, url: "https://github.com/fixture/repo/pull/12", headRefOid: headSha, statusCheckRollup: [] }) },
+        { prefix: ["api", `repos/{owner}/{repo}/actions/runs?head_sha=${headSha}&per_page=100&page=1`], stdout: '{"workflow_runs":[]}' },
+      ],
+    );
+    const emptyRes = empty.messages.find((m) => m.id === 2)?.result as { isError?: boolean; content: Array<{ text: string }> };
+    expect(emptyRes.isError).toBeUndefined();
+    expect(JSON.parse(emptyRes.content[0]?.text ?? "{}")).toMatchObject({ runs: [], unavailable: [{ source: "runs", reason: "No runs found for the PR head SHA." }] });
+  });
+
   it("serves ggh_agent_brief, bounded ggh_ci_why, and ggh_inbox", async () => {
     const headSha = "b".repeat(40);
     const bigLog = Array.from({ length: 80 }, (_, i) => `2026-10-22T00:00:00Z src/file${i}.ts:${i + 1}:1: error TS2322: ${"x".repeat(60)}`).join("\n");
