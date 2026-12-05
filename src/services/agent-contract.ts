@@ -79,7 +79,7 @@ export function agentEnvelope(input: { command: string[]; result?: unknown; issu
   const effects = {
     completed: operation?.steps.filter(step => step.state === "completed").map(step => step.name) ?? (workflow && result && "completed" in result ? strings(result.completed) : []),
     pending: operation?.steps.filter(step => step.state === "pending").map(step => step.name) ?? (workflow && result && "remaining" in result ? strings(result.remaining) : input.preview.length ? ["command_effects"] : []),
-    uncertain: operation?.steps.filter(step => step.state === "unknown" || (step.state === "failed" && !blocked) || step.state === "uncertain").map(step => step.name) ?? (path === "tidy" && result && "uncertain" in result ? strings(result.uncertain) : []),
+    uncertain: operation?.steps.filter(step => step.state === "unknown" || (step.state === "failed" && !blocked) || step.state === "uncertain").map(step => step.name) ?? ((path === "tidy" || path === "stack submit") && result && "uncertain" in result ? strings(result.uncertain) : []),
   };
   // A push-protection rejection is definitive: the blocked push did not happen.
   if (blocked && operation) effects.pending.push(...operation.steps.filter(step => step.state === "failed").map(step => step.name));

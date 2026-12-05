@@ -2,7 +2,7 @@ import { assertSupportedGit } from "./dependency-compatibility.ts";
 import { finalizeJsonOutput } from "../utils/output.ts";
 import type { Command } from "commander";
 import { startOperation, updateOperation, readOperation, type OperationRecord, type OperationStep } from "./operations.ts";
-import { getActiveOperation, getCommandIssue, getEmittedJson, getFlags, setActiveOperation, setCommandMutates, setFinishedOperation } from "./runtime.ts";
+import { getActiveOperation, getCommandIssue, getEmittedJson, getFlags, getUncertainEffects, setActiveOperation, setCommandMutates, setFinishedOperation } from "./runtime.ts";
 import { parseRepoFlag } from "./github/client.ts";
 import { DRY_RUN_CAPABLE } from "../utils/flags.ts";
 import { run } from "../utils/exec.ts";
@@ -114,11 +114,14 @@ export async function finishCommandOperation(): Promise<void> {
   // Remaining steps that definitively did not happen, such as a push GitHub rejected.
   const failed = workflowResult && object(result) && Array.isArray(result.failed) ? result.failed.filter((step): step is string => typeof step === "string") : [];
   // A started effect without a confirmed result stays uncertain; it is never relabeled pending.
-  const uncertain = workflowResult && object(result) && Array.isArray(result.uncertain) ? result.uncertain.filter((step): step is string => typeof step === "string") : [];
+  const uncertain = new Set(getUncertainEffects());
+  if (workflowResult && object(result) && Array.isArray(result.uncertain)) {
+    for (const step of result.uncertain) if (typeof step === "string") uncertain.add(step);
+  }
   const steps: OperationStep[] = [
     ...completed.map(name => ({ name, state: "completed" as const })),
-    ...uncertain.map(name => ({ name, state: "unknown" as const })),
-    ...remaining.filter(name => !uncertain.includes(name)).map(name => ({ name, state: failed.includes(name) ? "failed" as const : "pending" as const })),
+    ...[...uncertain].map(name => ({ name, state: "unknown" as const })),
+    ...remaining.filter(name => !uncertain.has(name)).map(name => ({ name, state: failed.includes(name) ? "failed" as const : "pending" as const })),
   ];
   if (!steps.length && issue?.status === "cancelled" && prior?.steps.length) {
     let markedUnknown = false;

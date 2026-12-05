@@ -538,7 +538,7 @@ function submitProgress(checkpoint: StackRecoveryCheckpoint, linkNative: boolean
   }
   if (linkNative) {
     if (native && "number" in native && (native.state === "created" || native.state === "extended" || native.state === "unchanged")) progress.completed.push("link_native_stack");
-    else if (native?.state === "unavailable") progress.uncertain.push("link_native_stack");
+    else if (native?.state === "unavailable" || (!native && checkpoint.activeIndex === checkpoint.entries.length)) progress.uncertain.push("link_native_stack");
     else progress.remaining.push("link_native_stack");
   }
   return progress;
@@ -932,21 +932,20 @@ export function registerStackCommand(program: Command): void {
         const opened: Array<{ branch: string; base: string; url: string }> = checkpoint.entries.flatMap((entry) =>
           entry.pullRequestUrl ? [{ branch: entry.branch, base: entry.parent, url: entry.pullRequestUrl }] : [],
         );
-        const save = (state: OperationStatus) => saveStackProgress(checkpoint, state, cwd, submitSteps(submitProgress(checkpoint, linkNative)));
+        const save = (state: OperationStatus, native?: NativeStackRegistration) => saveStackProgress(checkpoint, state, cwd, submitSteps(submitProgress(checkpoint, linkNative, native)));
         // Keep the checkpoint and report every effect by name, so a retry resumes instead of repeating.
-        const stop = async (message: string): Promise<void> => {
+        const stop = async (message: string, nativeStack?: NativeStackRegistration): Promise<void> => {
           await writeStackRecovery(checkpoint, cwd);
-          await save({ state: "partially_completed" }).catch(() => undefined);
+          await save({ state: "partially_completed" }, nativeStack).catch(() => undefined);
           fail(message);
           await switchBranch(original, false, cwd).catch(() => undefined);
-          jsonOut({ status: "partially_completed", operationId: checkpoint.operationId, snapshotId, ...submitProgress(checkpoint, linkNative), opened, resources: checkpoint.resources, error: { message } });
+          jsonOut({ status: "partially_completed", operationId: checkpoint.operationId, snapshotId, ...submitProgress(checkpoint, linkNative, nativeStack), opened, ...(nativeStack ? { nativeStack } : {}), resources: checkpoint.resources, error: { message } });
         };
         const repo = submission.host + "/" + submission.repository;
         for (let index = 0; index < checkpoint.entries.length; index += 1) {
           const entry = checkpoint.entries[index];
           const planned = submission.entries[index];
           if (!entry || !planned) continue;
-          checkpoint.activeIndex = index;
           const actual = await getBranchTip(entry.branch, cwd).catch(() => "");
           if (actual !== entry.originalTip || actual !== planned.tip) {
             entry.state = "unknown";
@@ -954,6 +953,7 @@ export function registerStackCommand(program: Command): void {
             return;
           }
           if (entry.state === "completed" && entry.pullRequestUrl) continue;
+          checkpoint.activeIndex = index;
 
           if (entry.pushState === "unknown" && entry.remote) {
             try {
@@ -1066,14 +1066,24 @@ export function registerStackCommand(program: Command): void {
         }
 
         await switchBranch(original, false, cwd).catch(() => undefined);
-        await save({ state: "succeeded" });
-        await discardRecovery(checkpoint, cwd);
+        if (linkNative) {
+          // Save that registration is in progress before sending the request.
+          checkpoint.activeIndex = checkpoint.entries.length;
+          await writeStackRecovery(checkpoint, cwd);
+          await save({ state: "running" });
+        }
         const nativeStack: NativeStackRegistration = linkNative ? await linkNativeStack(opened) : {
           state: "skipped",
           reason: options?.nativeStack === false ? "Disabled with --no-native-stack."
             : plan.length < 2 ? "A GitHub stack needs at least two pull requests."
               : "GitHub stacks are linear; this selection is not a single chain.",
         };
+        if (nativeStack.state === "unavailable") {
+          await stop("Could not confirm GitHub stack registration. " + nativeStack.reason, nativeStack);
+          return;
+        }
+        await save({ state: "succeeded" }, nativeStack);
+        await discardRecovery(checkpoint, cwd);
         if (jsonOut({ status: "succeeded", snapshotId, opened, nativeStack, ...submitProgress(checkpoint, linkNative, nativeStack) })) return;
         for (const entry of opened) p.log.message("  " + pc.cyan(entry.branch) + " → " + pc.cyan(entry.base) + "  " + pc.dim(entry.url));
         if (nativeStack.state === "created" || nativeStack.state === "extended") p.log.info("Linked as GitHub stack #" + nativeStack.number + ".");
