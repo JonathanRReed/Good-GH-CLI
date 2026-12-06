@@ -239,6 +239,7 @@ export async function searchablePicker<T = string>(options: {
               (item.hint && item.hint.toLowerCase().includes(q)),
         );
 
+        // If query looks like an exact owner/repo or URL, offer it as direct clone option
         if (q.includes("/") || q.startsWith("http")) {
           filtered = [
             {

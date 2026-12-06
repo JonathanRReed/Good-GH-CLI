@@ -333,11 +333,13 @@ async function paginateGhEndpoint<T>(
     }
     if (batch.length === 0) break;
     results.push(...batch);
-    if (batch.length < perPage) break;
+    if (batch.length < perPage) break; // last page
   }
 
   return results;
 }
+
+/** Direct passthrough to `gh api` for the `ggh api` escape hatch. */
 
 
 export async function ghApiPassthrough(endpoint: string[], cwd = process.cwd()): Promise<number> {
