@@ -53,7 +53,6 @@ describe("audit regression fixes", () => {
   }, 20000);
 
   it("switchBranch with a baseBranch creates the branch from that base (no pathspec '--' bug)", async () => {
-    // Create a second commit on main so we can verify the base
     writeFileSync(join(tempRepo, "base-marker.txt"), "base");
     await execa("git", ["add", "base-marker.txt"], { cwd: tempRepo });
     await execa("git", ["commit", "-m", "second commit"], { cwd: tempRepo });
@@ -65,7 +64,6 @@ describe("audit regression fixes", () => {
     const log = await execa("git", ["log", "-1", "--pretty=%s"], { cwd: tempRepo });
     expect(log.stdout.trim()).toBe("second commit");
 
-    // Merge base tracking should record the base branch
     const config = await execa("git", ["config", "branch.feat-from-base.gh-merge-base"], { cwd: tempRepo });
     expect(config.stdout.trim()).toBe("main");
 

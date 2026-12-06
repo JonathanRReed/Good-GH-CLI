@@ -68,7 +68,6 @@ const PITCH = "The GitHub CLI it should have been: find the right checkout, unde
  * default group.
  */
 export const HELP_GROUPS: Record<string, string> = {
-  // Projects: one table across local clones and agent worktrees.
   projects: "Projects",
   go: "Projects",
   clone: "Projects",
@@ -77,7 +76,6 @@ export const HELP_GROUPS: Record<string, string> = {
   tidy: "Projects",
   inbox: "Projects",
 
-  // Review & publish: the GitHub-facing loop.
   status: "Review & publish",
   commit: "Review & publish",
   pr: "Review & publish",
@@ -86,7 +84,6 @@ export const HELP_GROUPS: Record<string, string> = {
   repo: "Review & publish",
   notifications: "Review & publish",
 
-  // Branches & stacks: local branch, worktree, and history work.
   log: "Branches & stacks",
   switch: "Branches & stacks",
   stack: "Branches & stacks",
@@ -98,12 +95,10 @@ export const HELP_GROUPS: Record<string, string> = {
   undo: "Branches & stacks",
   resolve: "Branches & stacks",
 
-  // CI: revision-linked checks and runs.
   checks: "CI",
   ci: "CI",
   run: "CI",
 
-  // Agents: the automation, configuration, and extension surface.
   agent: "Agents",
   mcp: "Agents",
   plugin: "Agents",

@@ -187,7 +187,6 @@ export function visibleWindow(
   return { start, index };
 }
 
-/** Erases a previously drawn prompt frame. */
 export function eraseFrame(linesDrawn: number): void {
   if (linesDrawn > 0) process.stderr.write(`\x1b[${linesDrawn}A\r\x1b[J`);
 }
@@ -252,7 +251,6 @@ export async function searchablePicker<T = string>(options: {
           ];
         }
 
-        // Add option to search GitHub online if callback provided
         if (options.onSearchGitHub) {
           filtered.push({
             value: `__search_github__:${query.trim()}` as unknown as T,
@@ -305,7 +303,6 @@ export async function searchablePicker<T = string>(options: {
 
       out += truncateLine(`${pc.dim("└")}  ${pc.dim("↑/↓: navigate • Type: filter • Enter: select • Esc: cancel")}`, cols) + "\n";
 
-      // Erase previous frame cleanly
       eraseFrame(linesDrawn);
       writePrompt(out);
       linesDrawn = out.split("\n").length - 1;
@@ -346,7 +343,6 @@ export async function searchablePicker<T = string>(options: {
         if (!chosen) return;
 
         if (chosen.isSearchAction && options.onSearchGitHub) {
-          // Perform online GitHub search
           isSearching = true;
           render();
           try {
@@ -398,10 +394,8 @@ export async function searchablePicker<T = string>(options: {
         return;
       }
 
-      // Ignore other control keys
       if (key.ctrl || key.meta) return;
 
-      // Printable character
       if (str && str.length === 1 && str >= " ") {
         query += str;
         selectedIndex = 0;

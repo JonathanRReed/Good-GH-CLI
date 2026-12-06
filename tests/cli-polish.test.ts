@@ -196,7 +196,6 @@ describe("repository targeting", () => {
       const result = await runFixture(args, { root });
       expect(result.exitCode, `ggh ${args.join(" ")}`).not.toBe(0);
       expect(result.stderr).toContain("Not in a GitHub repository; pass -R owner/repo.");
-      // Fails fast: no repository or issue lookup is attempted.
       expect(result.calls.filter(call => call[0] !== "auth")).toHaveLength(0);
     }
   });
@@ -219,7 +218,6 @@ describe("top-level help", () => {
         continue;
       }
       if (current === undefined) continue;
-      // Any flush-left line (Options:, Examples:, a blank line) ends a group.
       if (!line.startsWith("  ")) { current = undefined; continue; }
       const entry = line.trim().split(/\s+/)[0] ?? "";
       if (/^[a-z][a-z|]*$/.test(entry)) groups.get(current)?.push(entry.split("|")[0] ?? entry);
@@ -254,7 +252,6 @@ describe("top-level help", () => {
     const positions = GROUP_ORDER.map(name => stdout.indexOf(`\n${name}\n`));
     for (const [index, position] of positions.entries()) expect(position, GROUP_ORDER[index]).toBeGreaterThanOrEqual(0);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
-    // Nothing is left in an ungrouped default section.
     expect(stdout).not.toContain("Commands:");
   });
 

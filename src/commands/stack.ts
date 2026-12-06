@@ -603,7 +603,6 @@ export function registerStackCommand(program: Command): void {
       let roots = [...graph.values()].filter((n) => !n.parent).map((n) => n.branch).sort();
 
       if (!options?.all) {
-        // Narrow to the tree the current branch belongs to.
         const ancestors = getStackAncestors(graph, current);
         const rootOfCurrent = ancestors.at(-1) ?? current;
         if (roots.includes(rootOfCurrent)) roots = [rootOfCurrent];

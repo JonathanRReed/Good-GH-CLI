@@ -174,7 +174,6 @@ export async function listPrTemplates(cwd = process.cwd()): Promise<Array<{ name
     const results: Array<{ name: string; path: string; content: string }> = [];
     const seen = new Set<string>();
 
-    // Multi-template directory: .github/PULL_REQUEST_TEMPLATE/*.md
     const multiDir = join(repoRoot, ".github", "PULL_REQUEST_TEMPLATE");
     if (existsSync(multiDir)) {
       try {
@@ -192,7 +191,6 @@ export async function listPrTemplates(cwd = process.cwd()): Promise<Array<{ name
       }
     }
 
-    // Single-template locations
     const singleCandidates = [
       { name: "default", path: join(repoRoot, ".github", "pull_request_template.md") },
       { name: "default", path: join(repoRoot, ".github", "PULL_REQUEST_TEMPLATE.md") },
@@ -213,8 +211,6 @@ export async function listPrTemplates(cwd = process.cwd()): Promise<Array<{ name
   }
 }
 
-/** Finds a specific named PR template. Returns null if not found. */
-
 
 export async function findPrTemplateByName(name: string, cwd = process.cwd()): Promise<string | null> {
   const templates = await listPrTemplates(cwd);
@@ -224,7 +220,6 @@ export async function findPrTemplateByName(name: string, cwd = process.cwd()): P
 
 
 export async function getStatus(cwd = process.cwd(), env?: NodeJS.ProcessEnv): Promise<GitStatusResult> {
-  // Probe repo state and porcelain status in parallel (independent git calls)
   const [inRepo, isDetached, branch, statusResult] = await Promise.all([
     isGitRepo(cwd, env),
     isDetachedHead(cwd, env),
@@ -284,7 +279,6 @@ export async function getStatus(cwd = process.cwd(), env?: NodeJS.ProcessEnv): P
       i++;
     }
 
-    // Merge conflict states
     if (x === "U" || y === "U" || (x === "A" && y === "A") || (x === "D" && y === "D")) {
       conflicts.push({ path: filePath, status: "conflict", staged: false });
       i++;
@@ -421,15 +415,11 @@ export async function getRecentCommits(count = 10, cwd = process.cwd()): Promise
   }
 }
 
-/** Returns the subject line of a specific commit. */
-
 
 export async function getCommitSubject(sha: string, cwd = process.cwd()): Promise<string> {
   const { stdout } = await run("git", ["log", "-1", "--pretty=format:%s", sha], { cwd });
   return stdout.trim();
 }
-
-/** Returns true if the given ref resolves to a valid commit. */
 
 
 export async function isValidCommit(sha: string, cwd = process.cwd()): Promise<boolean> {
@@ -440,8 +430,6 @@ export async function isValidCommit(sha: string, cwd = process.cwd()): Promise<b
     return false;
   }
 }
-
-/** Applies a unified diff patch to the working tree with `git apply`. */
 
 
 export async function applyPatch(patch: string, cwd = process.cwd()): Promise<void> {

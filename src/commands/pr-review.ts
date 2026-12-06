@@ -228,7 +228,6 @@ export function registerPrReviewCommand(pr: Command): void {
         return;
       }
 
-      // Only keep findings anchored to a line the diff actually adds.
       const valid = addedLinesByFile(rawDiff);
       const anchored: ReviewFinding[] = [];
       const unanchored: ReviewFinding[] = [];
@@ -259,7 +258,6 @@ export function registerPrReviewCommand(pr: Command): void {
         );
       }
 
-      // --fix: show AI-suggested patches and let the user apply selected ones.
       if (options?.fix) {
         const fixable = anchored.filter((f) => f.suggestedFix);
         if (fixable.length === 0) {

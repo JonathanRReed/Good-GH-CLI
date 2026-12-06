@@ -123,7 +123,3 @@ export async function cancelWorkflowRun(runId: number, cwd = process.cwd()): Pro
     invalidateCache("run-list:");
   }
 }
-
-/* ------------------------------------------------------------------ *
- * Releases
- * ------------------------------------------------------------------ */

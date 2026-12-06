@@ -278,7 +278,6 @@ export function registerCommitCommand(program: Command): void {
         ); return;
       }
 
-      // Guard against unresolved merge conflicts
       if (status.conflicts.length > 0) {
         fail(`Unresolved merge conflicts detected in ${status.conflicts.length} file(s):`, { code: "precondition_failed" });
         for (const c of status.conflicts) {
@@ -421,7 +420,6 @@ export function registerCommitCommand(program: Command): void {
           p.log.info(pc.dim("Working tree is clean. Nothing to commit.")); return;
       }
 
-      // Handle Staging
       if (options.all) {
         await stageAll();
         status = await getStatus();
@@ -581,7 +579,6 @@ export function registerCommitCommand(program: Command): void {
         }
       }
 
-      // Submodule Integrity Guard
       const dirtySubmodules = submoduleStatus.filter((s) => s.status !== "uninitialized");
       if (dirtySubmodules.length > 0) {
         p.log.warn(pc.yellow(`Detected ${dirtySubmodules.length} dirty/modified submodule(s):`));
@@ -761,7 +758,6 @@ export function registerCommitCommand(program: Command): void {
         commitSubject = plan[0]!.subject;
         commitBody = plan.map((group) => `- ${group.subject}`).join("\n");
       } else {
-        // Resolve Commit Message
         if (!commitSubject && getFlags().aiDisabled) {
         try {
           const wizardResult = await promptConventionalCommitWizard();
@@ -772,7 +768,6 @@ export function registerCommitCommand(program: Command): void {
           return;
         }
       } else if (!commitSubject) {
-        // Ensure first run setup
         await ensureFirstRunSetup(promptFirstRunProvider);
 
         const config = getConfig();
@@ -847,12 +842,10 @@ export function registerCommitCommand(program: Command): void {
             break;
             }
 
-          // If automated flags were provided on CLI, break immediately
           if (options.yes || options.push || options.pr) {
             break;
           }
 
-          // Show generated message & action menu
           p.note(
             `${pc.bold(commitSubject)}\n${commitBody ? pc.dim(`\n${commitBody}`) : ""}`,
             "Proposed Commit Message",
@@ -936,7 +929,6 @@ export function registerCommitCommand(program: Command): void {
             options.pr = true;
             generationLoop = false;
           } else {
-            // action === "commit"
             generationLoop = false;
           }
           }
@@ -947,7 +939,6 @@ export function registerCommitCommand(program: Command): void {
         return;
       }
 
-        // Append "Closes #N" footer if --closes was specified.
         if (options.closes) {
         const closesFooter = `Closes #${options.closes.replace(/^#/, "")}`;
           if (!commitBody.includes(closesFooter)) {
@@ -957,7 +948,6 @@ export function registerCommitCommand(program: Command): void {
           }
         }
 
-      // Execute Commit (or Amend)
       const commitSpinner = p.spinner();
       commitSpinner.start(options.amend ? "Amending commit..." : "Creating commit...");
         try {
@@ -982,7 +972,6 @@ export function registerCommitCommand(program: Command): void {
         }
       }
 
-      // Protected Branch Direct Push Guard
       if (options.push && !options.pr) {
         const isProtected = PROTECTED_PUSH_BRANCHES.has(status.branch.toLowerCase());
         if (isProtected) {
@@ -1001,7 +990,6 @@ export function registerCommitCommand(program: Command): void {
         }
       }
 
-      // Handle Push
       if (options.push && !options.pr) {
         if (status.isDetached || status.branch === "HEAD") {
           fail("Cannot push or open a Pull Request from a detached HEAD state. Please create or switch to a branch first.");

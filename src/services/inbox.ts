@@ -136,7 +136,6 @@ export function findLocalClone(host: string, pr: Pick<InboxPullRequestData, "rep
   return { name: byName ? pr.repo : picked.checkout.path, path: picked.checkout.path, branchCheckedOut: onBranch.length > 0, clones: matches.length };
 }
 
-/** A paste-ready shell word: bare when it needs no quoting, single-quoted otherwise. */
 export function shellWord(value: string): string {
   return /^[\w@%+=:,./~-]+$/.test(value) ? value : quoteShellArgument(value);
 }

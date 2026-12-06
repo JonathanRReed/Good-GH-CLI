@@ -242,7 +242,6 @@ export function registerConfigCommand(program: Command, doctorDependencies: Conf
         const overrides = Object.keys(project.config);
         if (overrides.length) p.log.info(`Project overrides: ${overrides.map((k) => pc.cyan(k)).join(", ")}`);
 
-        // --fix: remove invalid keys from .ggh.json
         if (options?.fix && project.problems.length > 0) {
           try {
             const { existsSync, readFileSync, writeFileSync } = await import("node:fs");
@@ -313,7 +312,6 @@ export function registerConfigCommand(program: Command, doctorDependencies: Conf
         p.log.info(`Fallback: ${pc.yellow("off")} — only ${pc.bold(config.ai_provider ?? "codex")} is ever contacted.`);
       }
 
-      // --fix: tighten config file permissions
       if (options?.fix) {
         try {
           const { chmodSync, existsSync } = await import("node:fs");
@@ -356,7 +354,6 @@ export function registerConfigCommand(program: Command, doctorDependencies: Conf
       }
     });
 
-  // Default interactive config if no subcommand is given
   configCmd.action(async () => {
     header("Interactive Configuration");
     const current = getConfig();

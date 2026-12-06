@@ -47,7 +47,6 @@ export function registerSwitchCommand(program: Command): void {
       const currentBranch = status.branch;
       const currentLabel = status.isDetached ? "HEAD (detached)" : status.branch;
 
-      // If user specified target directly on CLI:
       if (target) {
         if (options?.create) {
           const validationError = validateBranchName(target);
@@ -103,7 +102,6 @@ export function registerSwitchCommand(program: Command): void {
         return;
       }
 
-      // JSON mode: emit branch list without entering interactive picker
       if (getFlags().json) {
         const branches = await listBranches();
         const worktrees = await worktreeList();
@@ -123,7 +121,6 @@ export function registerSwitchCommand(program: Command): void {
         return;
       }
 
-      // Interactive mode
       if (status.hasChanges) {
         p.log.warn(pc.yellow(`You have ${status.staged.length + status.unstaged.length + status.untracked.length} uncommitted change(s).`));
       }
@@ -140,7 +137,6 @@ export function registerSwitchCommand(program: Command): void {
         },
       ];
 
-      // Add local branches
       for (const b of branches) {
         const isCurrent = !status.isDetached && b.name === currentBranch;
         choices.push({
@@ -150,7 +146,6 @@ export function registerSwitchCommand(program: Command): void {
         });
       }
 
-      // Add worktrees if more than the main root
       const secondaryTrees = worktrees.filter((w) => resolve(w.path) !== resolve(repoRoot));
       if (secondaryTrees.length > 0) {
         for (const wt of secondaryTrees) {

@@ -417,12 +417,10 @@ export function parseJsonResponse<T>(raw: string, fallback: T): T {
   const trimmed = raw?.trim();
   if (!trimmed) return fallback;
 
-  // 1. Isolate markdown code fence if present
   const fenceMatch = raw.match(/```(?:json)?\s*([\s\S]*?)```/);
   const fenced = fenceMatch?.[1];
   const candidate = fenced !== undefined ? fenced.trim() : trimmed;
 
-  // 2. Try direct parse first
   try {
     const cleaned = stripTrailingCommasInJson(candidate);
     return JSON.parse(cleaned) as T;
@@ -430,7 +428,6 @@ export function parseJsonResponse<T>(raw: string, fallback: T): T {
     // Continue to balanced scan
   }
 
-  // 3. Scan for first balanced { ... }
   const start = candidate.indexOf("{");
   if (start !== -1) {
     let depth = 0;

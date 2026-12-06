@@ -138,7 +138,6 @@ export function dryRun(description: string): boolean {
   return true;
 }
 
-/** True when the run must not change anything. */
 export function isDryRun(): boolean {
   return getFlags().dryRun;
 }
