@@ -7,7 +7,6 @@ export interface ChangedFile {
 }
 
 const IGNORED_FILE_PATTERNS = [
-  // Lockfiles
   /bun\.lockb?$/,
   /package-lock\.json$/,
   /pnpm-lock\.yaml$/,
@@ -23,7 +22,6 @@ const IGNORED_FILE_PATTERNS = [
   /deno\.lock$/,
   /mix\.lock$/,
   /packages\.lock\.json$/,
-  // Environment & Sensitive files
   /\.env(?:\.[^/]*)?$/i,
   /(^|\/)id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/i,
   /\.(pem|key|p12|pfx|jks|keystore|mobileprovision|asc|gpg|kdbx|ppk|crt|cer|der)$/i,
@@ -34,10 +32,8 @@ const IGNORED_FILE_PATTERNS = [
   /\.aws\/credentials$/i,
   /terraform\.tfvars$/i,
   /\.tfstate(\.backup)?$/i,
-  // Source maps & minified bundles
   /\.map$/,
   /\.(min|bundle)\.(js|css)$/,
-  // Binary files & media
   /\.(png|jpe?g|gif|webp|avif|bmp|ico|icns|svgz|pdf|wasm|exe|dll|dylib|so|a|o|class|jar|zip|tar|gz|tgz|bz2|xz|zst|7z|rar|mp[34]|mov|webm|woff2?|ttf|otf|eot|sqlite|db|bin|dat)$/i,
 ];
 
@@ -253,7 +249,6 @@ export function sanitizeDiffForAI(rawDiff: string): SanitizedDiff {
 
   const diffBlocks = rawDiff.split(/(?=^diff --git )/m);
   const filteredBlocks = diffBlocks.filter((block) => {
-    // Check if binary file marker is present
     if (block.includes("Binary files ") || block.includes("GIT binary patch")) {
       return false;
     }
@@ -328,11 +323,9 @@ export function scanCodeHygiene(rawDiff: string): HygieneIssue[] {
       continue;
     }
 
-    // Only inspect added lines
     if (line.startsWith("+") && !line.startsWith("+++")) {
       const addedText = line.slice(1);
 
-      // Check console.log or debugger in JS/TS files
       if (/\.(jsx?|tsx?|mjs|cjs)$/.test(currentFile)) {
         if (/console\.(log|debug|info|warn|error)\s*\(/.test(addedText)) {
           issues.push({
@@ -352,7 +345,6 @@ export function scanCodeHygiene(rawDiff: string): HygieneIssue[] {
         }
       }
 
-      // Check localhost or 127.0.0.1
       if (/(https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?)/i.test(addedText)) {
         issues.push({
           type: "localhost",

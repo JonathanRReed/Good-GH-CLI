@@ -162,7 +162,6 @@ Examples:
       return;
     }
 
-    // Validate the name
     if (!/^[a-z0-9-_]+$/i.test(name)) {
       fail(`Invalid plugin name: "${name}". Use letters, digits, hyphens, and underscores only.`);
       return;
@@ -178,7 +177,6 @@ Examples:
       fail("URL plugin installs are not yet supported. Download the file and use a local path.");
       return;
     } else {
-      // Local file
       if (!existsSync(from)) {
         fail(`File not found: ${from}`);
         return;

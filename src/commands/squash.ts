@@ -164,7 +164,6 @@ export function registerSquashCommand(program: Command): void {
           if (!manualSub) return;
           commitSubject = manualSub;
         } else {
-          // AI generation
           const aiSpinner = p.spinner();
           aiSpinner.start("Generating squashed commit message with AI...");
           try {

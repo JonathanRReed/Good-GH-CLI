@@ -143,7 +143,6 @@ export interface IssuePlanArtifact extends IssueArtifact {
   body: string;
 }
 
-/** Plan-type artifacts on an issue whose name matches exactly. */
 export async function findIssuePlans(issueNumber: number, name: string, cwd = process.cwd()): Promise<IssueArtifact[]> {
   let stdout: string;
   try {
@@ -347,7 +346,3 @@ async function readIssueBody(issueNumber: number, repoName: string | undefined, 
   }
   throw new Error("Could not read the current issue body before using configured attachment storage. No attachment was uploaded.");
 }
-
-/* ------------------------------------------------------------------ *
- * Workflow runs
- * ------------------------------------------------------------------ */

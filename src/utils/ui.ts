@@ -117,7 +117,6 @@ export function failFromPush(err: unknown, context = ""): void {
   fail(`${context}${err instanceof Error ? err.message : String(err)}`);
 }
 
-/** Reports a publication result that did not succeed, keeping push-protection details. */
 export function failPublication(result: { error?: string; pushProtection?: PushProtectionDetails }, fallback: string): void {
   failFromPush(result.pushProtection ? new PushProtectionError(result.pushProtection) : result.error ?? fallback);
 }

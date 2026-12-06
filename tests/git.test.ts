@@ -106,7 +106,6 @@ describe("git service", () => {
   });
 
   it("creates, lists, and removes git worktrees with new and existing branches", async () => {
-    // 1. Create worktree for a NEW branch
     const wtPath = join(tempRepo, ".worktrees", "feat-test");
     await worktreeAdd("feat-test", wtPath, "main", tempRepo);
 
@@ -135,7 +134,6 @@ describe("git service", () => {
     const result = await worktreeAdd("feat-env-test", wtPath, "main", tempRepo, { copyEnv: true });
     expect(result.copiedEnvFiles).toContain(".env");
 
-    // Verify .env was copied into the new worktree
     const { existsSync, readFileSync } = await import("node:fs");
     expect(existsSync(join(wtPath, ".env"))).toBe(true);
     expect(readFileSync(join(wtPath, ".env"), "utf-8")).toContain("SECRET_VAR=123");
@@ -235,7 +233,6 @@ describe("git service", () => {
   });
 
   it("manages git stash lifecycle (push, list, diff, pop, drop)", async () => {
-    // Clear any previous dirty state
     await execa("git", ["reset", "--hard", "HEAD"], { cwd: tempRepo });
     await execa("git", ["clean", "-fd"], { cwd: tempRepo });
 
@@ -253,7 +250,6 @@ describe("git service", () => {
     let afterPopList = await stashList(tempRepo);
     expect(afterPopList.length).toBe(0);
 
-    // Test stash drop
     await stashPush("drop me", tempRepo);
     afterPopList = await stashList(tempRepo);
     expect(afterPopList.length).toBe(1);
@@ -261,7 +257,6 @@ describe("git service", () => {
     afterPopList = await stashList(tempRepo);
     expect(afterPopList.length).toBe(0);
 
-    // Clean up
     rmSync(join(tempRepo, "stash-me.txt"), { force: true });
     await execa("git", ["reset", "--hard", "HEAD"], { cwd: tempRepo });
   });
@@ -291,7 +286,6 @@ describe("git service", () => {
         // Conflict
       }
 
-      // Resolve with "theirs"
       await resolveConflict("c.txt", "theirs", conflictRepo);
       const status = await getStatus(conflictRepo);
       expect(status.conflicts.length).toBe(0);
@@ -302,7 +296,6 @@ describe("git service", () => {
   });
 
   it("checks large files correctly (blocking >=100MB, warning >=50MB)", async () => {
-    // Normal file
     writeFileSync(join(tempRepo, "small.txt"), "hello small");
     await stageFiles(["small.txt"], tempRepo);
     const result = await checkLargeFiles([{ path: "small.txt", status: "added", staged: true }], tempRepo);
@@ -325,7 +318,6 @@ describe("git service", () => {
       await execa("git", ["commit", "-m", "init"], { cwd: localRepo });
       await execa("git", ["push", "-u", "origin", "main"], { cwd: localRepo });
 
-      // Create branch, push it, then delete from remote
       await execa("git", ["checkout", "-b", "stale-branch"], { cwd: localRepo });
       writeFileSync(join(localRepo, "f2.txt"), "stale");
       await execa("git", ["add", "."], { cwd: localRepo });
@@ -366,7 +358,6 @@ describe("git service", () => {
     const unmerged = await getUnmergedCommits("unmerged-test-branch", "main", tempRepo);
     expect(unmerged.length).toBeGreaterThan(0);
 
-    // Switch back to main and clean up
     await execa("git", ["checkout", "main"], { cwd: tempRepo });
     await deleteLocalBranch("unmerged-test-branch", true, tempRepo);
   });
@@ -385,7 +376,6 @@ describe("git service", () => {
     expect(result.previousMessages[0]).toBe("commit 2");
     expect(result.previousMessages[1]).toBe("commit 1");
 
-    // Commit consolidated
     await commit("squashed 1 and 2", "", { cwd: tempRepo });
     rmSync(join(tempRepo, "sq1.txt"), { force: true });
     rmSync(join(tempRepo, "sq2.txt"), { force: true });
@@ -396,17 +386,14 @@ describe("git service", () => {
     await stageFiles(["discard-me.txt"], tempRepo);
     await commit("add discard file", "", { cwd: tempRepo });
 
-    // Modify file
     writeFileSync(join(tempRepo, "discard-me.txt"), "modified\n");
     const statusBefore = await getStatus(tempRepo);
     expect(statusBefore.unstaged.some((f) => f.path === "discard-me.txt")).toBe(true);
 
-    // Discard
     await discardFiles([{ path: "discard-me.txt" }], tempRepo);
     const statusAfter = await getStatus(tempRepo);
     expect(statusAfter.unstaged.some((f) => f.path === "discard-me.txt")).toBe(false);
 
-    // Clean up
     rmSync(join(tempRepo, "discard-me.txt"), { force: true });
     await execa("git", ["add", "-A"], { cwd: tempRepo });
     await commit("remove discard-me.txt", "", { cwd: tempRepo });
@@ -423,7 +410,6 @@ describe("git service", () => {
     const preservedBase = await getBranchMergeBase("feat/renamed-name", tempRepo);
     expect(preservedBase).toBe("main");
 
-    // Switch back to main
     await execa("git", ["checkout", "main"], { cwd: tempRepo });
     await deleteLocalBranch("feat/renamed-name", true, tempRepo);
   });

@@ -162,7 +162,6 @@ async function createWorktree(
     );
   }
 
-  // Ensure .worktrees is ignored in .git/info/exclude
   const excludePath = await getGitPath("info/exclude", repoRoot);
   if (options.development && existsSync(excludePath)) {
     const content = readFileSync(excludePath, "utf-8");

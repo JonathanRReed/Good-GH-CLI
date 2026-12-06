@@ -16,7 +16,6 @@ export interface RuntimeFlags {
   quiet: boolean;
   /** Never prompt; fail with instructions instead. */
   noInput: boolean;
-  /** Describe what would happen without changing anything. */
   dryRun: boolean;
   /** Operate on `owner/name` instead of the repository in the working directory. */
   repo?: string;

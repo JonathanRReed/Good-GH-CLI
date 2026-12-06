@@ -48,7 +48,6 @@ async function renderStatus(options?: { remote?: boolean; providers?: boolean; f
     p.log.info(pc.dim("dry run · status is read-only, proceeding with normal probes"));
   }
 
-  // Probe everything in parallel — all of these are independent
   const [gitStatus, root, wtList, drift, aheadOfDefault, activePr, ghStatus, submodules, availableProviders] =
     await Promise.all([
       getStatus(),
@@ -98,7 +97,6 @@ async function renderStatus(options?: { remote?: boolean; providers?: boolean; f
       },
     })) return;
 
-  // Git Status
   if (!gitStatus.isRepo) {
     p.log.warn(pc.yellow("Not currently inside a Git repository."));
   } else {
@@ -140,7 +138,6 @@ async function renderStatus(options?: { remote?: boolean; providers?: boolean; f
     }
   }
 
-  // GitHub Status
   p.log.step(pc.bold("GitHub CLI"));
   if (ghStatus.notInstalled) {
     p.log.message(`  Status:   ${pc.yellow("Not installed")} (install from https://cli.github.com)`);
@@ -152,7 +149,6 @@ async function renderStatus(options?: { remote?: boolean; providers?: boolean; f
     p.log.message(`  Status:   ${pc.yellow("Not authenticated")} (run \`gh auth login\`)`);
   }
 
-  // AI Status
   p.log.step(pc.bold(config.ai_enabled ? "AI integration (optional, enabled)" : "AI integration (optional, disabled)"));
   for (const id of PROVIDER_ORDER) {
     const provider = getProviderById(id);
@@ -227,7 +223,6 @@ async function renderMachineStatus(options?: { remote?: boolean; providers?: boo
 async function watchStatus(intervalSec: number): Promise<void> {
   let running = true;
 
-  // Allow Ctrl-C to exit cleanly
   const onSigint = () => {
     running = false;
     process.off("SIGINT", onSigint);

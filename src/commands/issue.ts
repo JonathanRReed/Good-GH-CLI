@@ -257,7 +257,6 @@ export function registerIssueCommand(program: Command): void {
 
       let title = options.title;
 
-      // --from-diff: generate both title and body from the current diff.
       if (options.fromDiff && !getFlags().aiDisabled) {
         if (!(await requireGitRepo())) return;
         const diffStatus = await getStatus();
@@ -300,7 +299,6 @@ export function registerIssueCommand(program: Command): void {
           p.note(`${pc.bold(title)}\n${aiResult.body ? pc.dim(`\n${aiResult.body}`) : ""}`, "Proposed Issue");
 
           if (getFlags().json) {
-            // In JSON mode, skip the interactive flow and open directly.
             const url = await createIssue({ title, body: aiResult.body, labels: options.label, assignee: options.assignee, attachments: options.attach });
             emitJson({ number: 0, action: "create", url, title, body: aiResult.body });
             return;
@@ -331,7 +329,6 @@ export function registerIssueCommand(program: Command): void {
               p.cancel("Cancelled.");
               return;
             }
-            // Skip the rest of the AI flow and go straight to opening.
             if (dryRun(`open an issue titled "${title}"${describeAttachmentPlan(attachmentPlan)}`)) return;
             const openSpinner = p.spinner();
             openSpinner.start("Opening issue...");
@@ -347,7 +344,6 @@ export function registerIssueCommand(program: Command): void {
             return;
           }
 
-          // "use" — open with the AI-generated title and body.
           if (dryRun(`open an issue titled "${title}"${describeAttachmentPlan(attachmentPlan)}`)) return;
           const openSpinner = p.spinner();
           openSpinner.start("Opening issue...");
