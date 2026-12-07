@@ -71,7 +71,6 @@ describe("git service", () => {
   });
 
   it("creates, lists, and removes git worktrees with new and existing branches", async () => {
-    // 1. Create worktree for a NEW branch
     const wtPath = join(tempRepo, ".worktrees", "feat-test");
     await worktreeAdd("feat-test", wtPath, "main", tempRepo);
 
@@ -166,7 +165,6 @@ describe("git service", () => {
   });
 
   it("manages git stash lifecycle (push, list, diff, pop, drop)", async () => {
-    // Clear any previous dirty state
     await execa("git", ["reset", "--hard", "HEAD"], { cwd: tempRepo });
     await execa("git", ["clean", "-fd"], { cwd: tempRepo });
 
@@ -184,7 +182,6 @@ describe("git service", () => {
     let afterPopList = await stashList(tempRepo);
     expect(afterPopList.length).toBe(0);
 
-    // Test stash drop
     await stashPush("drop me", tempRepo);
     afterPopList = await stashList(tempRepo);
     expect(afterPopList.length).toBe(1);
@@ -192,7 +189,6 @@ describe("git service", () => {
     afterPopList = await stashList(tempRepo);
     expect(afterPopList.length).toBe(0);
 
-    // Clean up
     rmSync(join(tempRepo, "stash-me.txt"), { force: true });
     await execa("git", ["reset", "--hard", "HEAD"], { cwd: tempRepo });
   });
@@ -220,7 +216,6 @@ describe("git service", () => {
     expect(result.previousMessages[0]).toBe("commit 2");
     expect(result.previousMessages[1]).toBe("commit 1");
 
-    // Commit consolidated
     await commit("squashed 1 and 2", "", { cwd: tempRepo });
     rmSync(join(tempRepo, "sq1.txt"), { force: true });
     rmSync(join(tempRepo, "sq2.txt"), { force: true });
@@ -237,7 +232,6 @@ describe("git service", () => {
     const preservedBase = await getBranchMergeBase("feat/renamed-name", tempRepo);
     expect(preservedBase).toBe("main");
 
-    // Switch back to main
     await execa("git", ["checkout", "main"], { cwd: tempRepo });
     await deleteLocalBranch("feat/renamed-name", true, tempRepo);
   });

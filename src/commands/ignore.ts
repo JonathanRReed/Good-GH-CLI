@@ -137,7 +137,6 @@ Examples:
   }
 
   async function addIgnores(targetPath: string, label: string, patterns: string[]): Promise<void> {
-    // Read existing content to avoid duplicates
     const existing = existsSync(targetPath) ? readFileSync(targetPath, "utf-8") : "";
     const existingLines = new Set(existing.split("\n").map((l) => l.trim()));
 

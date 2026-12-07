@@ -592,7 +592,3 @@ async function readPullRequestBody(
   }
   throw new Error("Could not read the current pull request body before using configured attachment storage. No attachment was uploaded.");
 }
-
-/* ------------------------------------------------------------------ *
- * Issues
- * ------------------------------------------------------------------ */

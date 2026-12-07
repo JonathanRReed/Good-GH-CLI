@@ -18,10 +18,6 @@ import {
 } from "../src/services/git.ts";
 import { withRepo } from "../src/services/github.ts";
 
-/* ------------------------------------------------------------------ *
- * Layered configuration
- * ------------------------------------------------------------------ */
-
 describe("configuration layers", () => {
   let home: string;
   let project: string;
@@ -73,10 +69,6 @@ describe("configuration layers", () => {
   });
 });
 
-/* ------------------------------------------------------------------ *
- * Runtime flags
- * ------------------------------------------------------------------ */
-
 describe("runtime flags", () => {
   afterEach(() => resetFlags());
 
@@ -103,10 +95,6 @@ describe("runtime flags", () => {
     expect(withRepo(["pr", "list"])).toEqual(["pr", "list", "--repo", "octocat/hello"]);
   });
 });
-
-/* ------------------------------------------------------------------ *
- * Response cache
- * ------------------------------------------------------------------ */
 
 describe("gh response cache", () => {
   let cacheHome: string;
@@ -165,10 +153,6 @@ describe("gh response cache", () => {
   });
 });
 
-/* ------------------------------------------------------------------ *
- * Branch stacks
- * ------------------------------------------------------------------ */
-
 describe("branch stack graph", () => {
   let repo: string;
 
@@ -182,7 +166,6 @@ describe("branch stack graph", () => {
     await git(["add", "-A"]);
     await git(["commit", "-m", "chore: base"]);
 
-    // main <- one <- two <- three
     for (const [branch, parent] of [
       ["one", "main"],
       ["two", "one"],

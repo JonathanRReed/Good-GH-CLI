@@ -96,7 +96,6 @@ describe("inbox local cross-reference", () => {
     // clone accepts OWNER/REPO or a URL, so enterprise suggestions use the repository URL.
     expect(nextSteps("needsFix", "ghe.example.com", pr(), ["conflicts"], null)).toEqual(["ggh clone https://ghe.example.com/fixture/example"]);
     expect(nextSteps("reviewRequested", "ghe.example.com", pr(), [], null)[0]).toStartWith("ggh clone https://ghe.example.com/fixture/example && ");
-    // Quoting: safe words stay readable, hostile ones are single-quoted for pasting.
     expect(nextSteps("needsFix", "github.com", pr({ repo: "acme/we ird" }), ["changes_requested"], null)).toEqual(["ggh pr threads 7 -R 'acme/we ird'"]);
     expect(nextSteps("needsFix", "github.com", pr({ repo: "acme/it's" }), ["changes_requested"], null)).toEqual([`ggh pr threads 7 -R 'acme/it'"'"'s'`]);
     expect(nextSteps("needsFix", "github.com", pr({ headRefName: "fix feature" }), ["conflicts"], local)).toEqual([`cd "$(ggh go fixture/example --print)" && ggh switch 'fix feature'`]);
@@ -180,7 +179,6 @@ describe("ggh inbox", () => {
     expect(readyToMerge.items[1]).toMatchObject({ mergeQueue: { position: 2 }, next: ["ggh pr view 10 -R other/lib"] });
     expect(readyToMerge.items[0].next).toEqual(["ggh pr merge 9 -R other/lib"]);
     expect(Object.keys(readyToMerge.items[0]).sort()).toEqual(["author", "baseRefName", "checks", "defaultBranch", "draft", "headRefName", "local", "mergeQueue", "mergeStateStatus", "mergeable", "next", "number", "reasons", "repo", "reviewDecision", "title", "updatedAt", "url"]);
-    // Only auth and one GraphQL query; nothing that writes.
     expect(receipt.calls.filter(call => call[0] !== "auth")).toEqual([["api", "graphql", "--hostname", "github.com", "--include", "--input", "-"]]);
     expect(receipt.inputs).toHaveLength(1);
     expect(receipt.inputs[0]?.text).not.toContain("mutation");
@@ -300,7 +298,6 @@ describe("ggh inbox", () => {
     expect(clamped.exitCode, clamped.stderr).toBe(0);
     const clampedResult = JSON.parse(clamped.stdout);
     expect(clampedResult.limit).toBe(50);
-    // The JSON payload says it too: the request was adjusted.
     expect(clampedResult.requestedLimit).toBe(500);
     const clampedHuman = await runFixture(["inbox", "--limit", "500"], { root, responses: [{ prefix: ["api", "graphql"], stdout: JSON.stringify(fullResponse) }] });
     expect(clampedHuman.exitCode, clampedHuman.stderr).toBe(0);
@@ -395,7 +392,6 @@ describe("inbox suggestions work from any directory", () => {
       { prefix: ["api"], stdout: '{"total_count":0,"workflow_runs":[]}' },
     ] });
     expect(receipt.exitCode, receipt.stderr).toBe(0);
-    // Answered from the explicit repo: the PR head was read through --repo.
     expect(receipt.stdout).toContain(`PR #7 · ${sha}`);
     expect(receipt.calls).toContainEqual(["pr", "view", "7", "--json", "number,url,headRefOid,statusCheckRollup", "--repo", "fixture/example"]);
     expect(receipt.calls).toContainEqual(["api", `repos/{owner}/{repo}/actions/runs?head_sha=${sha}&per_page=100&page=1`]);

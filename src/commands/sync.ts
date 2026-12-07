@@ -127,7 +127,6 @@ export function registerSyncCommand(program: Command): void {
           }
         }
 
-        // Check for stale (gone) branches
         const goneBranches = await getGoneBranches();
 
         if (goneBranches.length === 0) {

@@ -47,7 +47,6 @@ describe("audit edge cases", () => {
     // Commit count should now be 0 (unborn branch)
     expect(await getCommitCount(tempRepo)).toBe(0);
 
-    // Changes should remain staged
     const status = await getStatus(tempRepo);
     expect(status.staged.some((f) => f.path === "root.txt")).toBe(true);
   });
@@ -61,12 +60,10 @@ describe("audit edge cases", () => {
     await execa("git", ["add", "c2.txt"], { cwd: tempRepo });
     await commit("feat: second", undefined, tempRepo);
 
-    // Initially on main branch
     expect(await isDetachedHead(tempRepo)).toBe(false);
     let status = await getStatus(tempRepo);
     expect(status.isDetached).toBe(false);
 
-    // Checkout commit directly -> detached HEAD
     const { stdout: headSha } = await execa("git", ["rev-parse", "HEAD~1"], { cwd: tempRepo });
     await execa("git", ["checkout", headSha.trim()], { cwd: tempRepo });
 
@@ -76,7 +73,6 @@ describe("audit edge cases", () => {
     expect(status.isRepo).toBe(true);
     expect(status.branch).toBe("HEAD");
 
-    // Attempting push from detached HEAD must fail with clear error
     await expect(push({ cwd: tempRepo })).rejects.toThrow(
       "Cannot push from a detached HEAD state",
     );
@@ -91,7 +87,6 @@ describe("audit edge cases", () => {
     expect(remotes).toEqual([]);
     expect(await hasRemote("origin", tempRepo)).toBe(false);
 
-    // Push with no remotes must throw descriptive message
     await expect(push({ cwd: tempRepo })).rejects.toThrow(
       "No git remotes configured",
     );
@@ -108,12 +103,10 @@ describe("audit edge cases", () => {
 
     expect(await getCommitCount(tempRepo)).toBe(2);
 
-    // Trying to squash 5 commits when only 2 exist should throw a clean error
     await expect(squashCommits(5, tempRepo)).rejects.toThrow(
       "Cannot squash 5 commits: only 2 commit(s) available.",
     );
 
-    // Squashing <= 1 commit should throw
     await expect(squashCommits(1, tempRepo)).rejects.toThrow(
       "Squash count must be at least 2.",
     );

@@ -221,7 +221,6 @@ Examples:
     }
 
     if (!KNOWN_HOOKS.includes(hookName as typeof KNOWN_HOOKS[number])) {
-      // Still allow it, just warn
       p.log.warn(pc.yellow(`"${hookName}" is not a standard git hook, but installing anyway.`));
     }
 
@@ -236,7 +235,6 @@ Examples:
 
     const hookPath = join(hooksDir, hookName);
 
-    // --dry-run previews without prompting or writing.
     if (dryRun(`install hook "${hookName}"${existsSync(hookPath) ? " (overwrite)" : ""}`)) {
       jsonOut({ action: "install", name: hookName, command: options?.command || DEFAULT_COMMAND, dryRun: true });
       return;

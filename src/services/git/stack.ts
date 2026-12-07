@@ -18,10 +18,8 @@ export interface StackNode {
   parent: string | null;
   /** The recorded `gh-merge-base` value, even when that branch no longer exists. */
   recordedParent?: string | null;
-  /** Whether `recordedParent` exists as a local branch. */
   parentExists?: boolean;
   children: string[];
-  /** Commits this branch adds on top of its parent. */
   ahead: number;
   /** Commits the parent has that this branch is missing (needs a restack). */
   behind: number;
@@ -265,8 +263,6 @@ export async function clearProtectedStackTips(operationId: string, count: number
     await execGitWithRetry(["update-ref", "-d", `refs/ggh/stack-recovery/${operationId}/${index}`], { cwd, maxRetries: 1 }).catch(() => undefined);
   }
 }
-
-/** Reads every recorded parent pointer in one git call. */
 
 
 export async function getBranchMergeBase(

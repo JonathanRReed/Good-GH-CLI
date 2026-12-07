@@ -250,8 +250,6 @@ function mergeEnv(options?: RunOptions): NodeJS.ProcessEnv | undefined {
   return Object.keys(base).length > 0 ? base : undefined;
 }
 
-/** Appends `-R owner/name` when the user targeted another repository. */
-
 
 export function withRepo(args: string[]): string[] {
   const parsed = parseRepoFlag();
@@ -272,7 +270,6 @@ export async function ghGlobal(args: string[], options: RunOptions = {}): Promis
   return run("gh", args, { ...options, env: mergeEnv(options) });
 }
 
-/** Builds a `gh` request whose long-form text is read from stdin. */
 export function stdinTextRequest(
   args: string[],
   flag: "--body-file" | "--notes-file",
@@ -280,8 +277,6 @@ export function stdinTextRequest(
 ): { args: string[]; input: string } {
   return { args: [...args, flag, "-"], input };
 }
-
-/** Run `gh api` with `GH_REPO` and `GH_HOST` set when `-R` is used. */
 
 
 export async function ghApi(args: string[], options: RunOptions = {}): Promise<RunResult> {
@@ -552,10 +547,6 @@ export function getPullRequestUrl(nameWithOwner: string, number: number, host = 
 export function getIssueUrl(nameWithOwner: string, number: number, host = getActiveHost()): string {
   return `https://${host}/${nameWithOwner}/issues/${number}`;
 }
-
-/* ------------------------------------------------------------------ *
- * Repositories
- * ------------------------------------------------------------------ */
 
 
 export async function getCurrentRepositoryNameWithOwner(cwd = process.cwd()): Promise<string | null> {

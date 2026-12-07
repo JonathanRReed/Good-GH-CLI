@@ -82,14 +82,12 @@ export function registerStashCommand(program: Command): void {
         return;
       }
 
-      // JSON mode: emit stash list without entering interactive menu
       if (getFlags().json) {
         const list = await stashList();
         emitJson(list);
         return;
       }
 
-      // Interactive Menu
       if (dryRun("show the stash menu")) return;
 
       const status = await getStatus();

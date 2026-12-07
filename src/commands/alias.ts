@@ -84,19 +84,16 @@ Examples:
     ) => {
       header("Aliases");
 
-      // --remove <name>
       if (options?.remove) {
         await removeAlias(options.remove);
         return;
       }
 
-      // `ggh alias` or `ggh alias list` — list all
       if (!name || (name === "list" && !commandParts?.length)) {
         await listAliases();
         return;
       }
 
-      // `ggh alias <name> <command...>` — create
       await setAlias(name, commandParts);
     });
 

@@ -75,7 +75,6 @@ export function registerAgentCommand(program: Command): void {
         emitJson({ envelope: envelopeSchema, supportedCommandPaths: paths, inputs, unmanagedEscapes: ["ggh git", "ggh gh", "ggh --"], unsupportedDomains: program.commands.filter(command => !AGENT_CAPABLE.has(command.name()) && !["git", "gh"].includes(command.name())).map(command => command.name()), coreResultSchemas });
         return;
       }
-      // Resolve aliases (st, co) to canonical names, then return only that command and its subcommands.
       const path: string[] = [];
       for (const word of target) {
         const match = inputs.find(entry => entry.path.length === path.length + 1 && entry.path.slice(0, -1).join(" ") === path.join(" ") && (entry.path.at(-1) === word || entry.aliases.includes(word)));
