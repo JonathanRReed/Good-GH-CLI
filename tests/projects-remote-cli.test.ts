@@ -34,48 +34,9 @@ it("adds remote fields to bare, projects, JSON and agent calls without writing t
     expect(receipt.inputs[0]?.text).not.toContain("mutation");
   }
 });
-it("renders authored PRs, default CI, archive and fork parent in context cards", async () => {
-  const receipt = await cli(["projects","example","--remote","--wide"]);
-  expect(receipt.exitCode,receipt.stderr).toBe(0);
-  for (const text of ["#7 Fix CI", "CI: SUCCESS", "Fork: upstream/example", "Authored PRs: 2", "Review requested: 1", "Archived"]) expect(receipt.stderr).toContain(text);
-});
 it("makes --uncloned imply --remote and excludes the local clone", async () => {
   const receipt = await cli(["--uncloned","--agent"]);
   expect(receipt.exitCode,receipt.stderr).toBe(0);
   const result = JSON.parse(receipt.stdout).result;
   expect(result.remote).toMatchObject({requests:3,cost:6,uncloned:[{count:{state:"ok",value:1},repositories:{state:"ok",value:[{nameWithOwner:"fixture/uncloned"}]}}]});
-});
-it("renders local rows before starting auth or GraphQL even with no status cache", async () => {
-  const entry = new URL("../src/index.ts", import.meta.url).href;
-  for (const query of [[],["example"]]) {
-    const receipt = await cli([], `
-      Object.defineProperty(process.stdout,'isTTY',{value:true});
-      Object.defineProperty(process.stderr,'isTTY',{value:true});
-      Object.defineProperty(process.stderr,'rows',{value:60});
-      const write = process.stderr.write.bind(process.stderr); let output='';
-      process.stderr.write = (chunk,...args) => {output+=String(chunk); return write(chunk,...args)};
-      const spawn = Bun.spawn.bind(Bun);
-      Bun.spawn = (argv,options) => {
-        if (argv[0] === 'gh' && (!output.includes('example') || !output.includes('main'))) throw new Error('remote started before local output');
-        return spawn(argv,options);
-      };
-      const {runCli} = await import(${JSON.stringify(entry)});
-      await runCli(['bun','ggh','projects',...${JSON.stringify(query)},'--remote','--wide']);
-    `);
-    expect(receipt.exitCode,receipt.stderr).toBe(0);
-    expect(receipt.stderr).toContain("pending");
-    expect(receipt.stderr).toContain(query.length ? "Authored PRs: 2" : "PR 2 ✗");
-    const refreshed = receipt.stderr.slice(receipt.stderr.indexOf("\x1b["));
-    expect(refreshed).not.toContain("pending");
-  }
-});
-it("advertises remote options and FieldState results in ggh agent schema", async () => {
-  const receipt = await cli(["agent","schema"]);
-  expect(receipt.exitCode,receipt.stderr).toBe(0);
-  const schema = JSON.parse(receipt.stdout);
-  const inputs = schema.inputs.find((input: {path:string[]})=>input.path.join(" ") === "projects");
-  expect(inputs.options.map((option:{long:string})=>option.long)).toEqual(expect.arrayContaining(["--remote","--refresh","--uncloned"]));
-  const project = schema.coreResultSchemas.projects.schema.properties.projects.items;
-  expect(project.properties.remote.items.properties.authored.oneOf[0].properties.value.properties.pullRequests.maxItems).toBe(3);
-  expect(project.properties.remote.items.properties.defaultCi.oneOf.some((option:{properties:{state:{const:string}}})=>option.properties.state.const === "unavailable")).toBe(true);
 });

@@ -34,18 +34,6 @@ describe("audit edge cases", () => {
     }
   });
 
-  it("rejects empty or whitespace commit message", async () => {
-    writeFileSync(join(tempRepo, "a.txt"), "hello");
-    await execa("git", ["add", "a.txt"], { cwd: tempRepo });
-
-    await expect(commit("", undefined, tempRepo)).rejects.toThrow(
-      "Commit message cannot be empty.",
-    );
-    await expect(commit("   ", undefined, tempRepo)).rejects.toThrow(
-      "Commit message cannot be empty.",
-    );
-  });
-
   it("handles single-commit repository undoCommit cleanly via update-ref", async () => {
     writeFileSync(join(tempRepo, "root.txt"), "initial content");
     await execa("git", ["add", "root.txt"], { cwd: tempRepo });

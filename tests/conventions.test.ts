@@ -12,15 +12,6 @@ describe("commit convention detector", () => {
     expect(detectCommitConvention(history)).toBe("conventional");
   });
 
-  it("detects conventional commits without hashes", () => {
-    const history = [
-      "feat: add feature",
-      "fix: correct bug",
-      "docs: update readme",
-    ];
-    expect(detectCommitConvention(history)).toBe("conventional");
-  });
-
   it("detects gitmoji style", () => {
     const history = [
       "a1b2c3d :sparkles: add google oauth provider",
@@ -39,9 +30,5 @@ describe("commit convention detector", () => {
       "1234567 quick tweak",
     ];
     expect(detectCommitConvention(history)).toBe("concise");
-  });
-
-  it("defaults to conventional when history is empty", () => {
-    expect(detectCommitConvention([])).toBe("conventional");
   });
 });

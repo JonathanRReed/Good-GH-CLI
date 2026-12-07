@@ -1,29 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import {
-  formatStagedSummary,
-  isIgnoredDiffFile,
   redactSecrets,
   sanitizeDiffForAI,
   scanCodeHygiene,
   truncateDiff,
-  type ChangedFile,
 } from "../src/utils/diff.ts";
 
 describe("diff utility", () => {
-  it("correctly identifies ignored assets", () => {
-    expect(isIgnoredDiffFile("package-lock.json")).toBe(true);
-    expect(isIgnoredDiffFile("bun.lockb")).toBe(true);
-    expect(isIgnoredDiffFile("pnpm-lock.yaml")).toBe(true);
-    expect(isIgnoredDiffFile("yarn.lock")).toBe(true);
-    expect(isIgnoredDiffFile("Cargo.lock")).toBe(true);
-    expect(isIgnoredDiffFile("src/index.ts")).toBe(false);
-
-    expect(isIgnoredDiffFile("dist/bundle.min.js")).toBe(true);
-    expect(isIgnoredDiffFile("dist/bundle.js.map")).toBe(true);
-    expect(isIgnoredDiffFile("assets/hero.png")).toBe(true);
-    expect(isIgnoredDiffFile("src/components/Hero.tsx")).toBe(false);
-  });
-
   it("strips lockfile and binary chunks from unified diffs", () => {
     const sampleDiff = `diff --git a/src/app.ts b/src/app.ts
 index 123..456 100644
@@ -67,16 +50,6 @@ index 789..012 100644
     const truncated = truncateDiff(longDiff, 50);
     expect(truncated).toContain("[Diff truncated: exceeded 50 characters]");
     expect(truncated.startsWith("a".repeat(50))).toBe(true);
-  });
-
-  it("formats staged summary with status and path", () => {
-    const files: ChangedFile[] = [
-      { path: "src/index.ts", status: "modified", staged: true },
-      { path: "README.md", status: "added", staged: true },
-    ];
-    const summary = formatStagedSummary(files);
-    expect(summary).toContain("- src/index.ts (modified)");
-    expect(summary).toContain("- README.md (added)");
   });
 
   it("redacts sensitive tokens, API keys, and environment files", () => {

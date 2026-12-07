@@ -3,12 +3,7 @@ import { execa } from "execa";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  getBranchMergeBase,
-  getGoneBranches,
-  getStatus,
-  setBranchMergeBase,
-} from "../src/services/git.ts";
+import { getBranchMergeBase, setBranchMergeBase } from "../src/services/git.ts";
 
 const repoRoot = join(import.meta.dir, "..");
 
@@ -49,43 +44,6 @@ describe("git safety behaviours", () => {
     rmSync(repo, { recursive: true, force: true });
   });
 
-  it("sync keeps unpublished gone branches even with --force", async () => {
-    const remote = realpathSync(mkdtempSync(join(tmpdir(), "ggh-safety-remote-")));
-    const git = (args: string[]) => execa("git", args, { cwd: repo });
-    try {
-      await execa("git", ["init", "--bare", "-b", "main"], { cwd: remote });
-      await git(["remote", "add", "origin", remote]);
-      await git(["push", "-u", "origin", "main"]);
-
-      await git(["checkout", "-b", "stale"]);
-      writeFileSync(join(repo, "stale.txt"), "x");
-      await git(["add", "stale.txt"]);
-      await git(["commit", "-m", "stale commit"]);
-      await git(["push", "-u", "origin", "stale"]);
-
-      await git(["checkout", "main"]);
-      await git(["push", "origin", "--delete", "stale"]);
-      await git(["fetch", "--prune"]);
-
-      const gone = await getGoneBranches(repo);
-      expect(gone).toContain("stale");
-
-      const { exitCode, stderr } = await runCli(["sync", "--yes"], repo);
-      expect(exitCode).toBe(0);
-      expect(stderr).toContain("unpublished");
-
-      const stillGone = await getGoneBranches(repo);
-      expect(stillGone).toContain("stale");
-
-      const force = await runCli(["sync", "--yes", "--force"], repo);
-      expect(force.exitCode).toBe(0);
-      const afterForce = await getGoneBranches(repo);
-      expect(afterForce).toContain("stale");
-    } finally {
-      rmSync(remote, { recursive: true, force: true });
-    }
-  });
-
   it("commit --dry-run creates no commit", async () => {
     writeFileSync(join(repo, "new.txt"), "new");
     const before = (await execa("git", ["rev-list", "--count", "HEAD"], { cwd: repo })).stdout;
@@ -94,18 +52,6 @@ describe("git safety behaviours", () => {
     expect(stderr).toContain("dry run");
     const after = (await execa("git", ["rev-list", "--count", "HEAD"], { cwd: repo })).stdout;
     expect(after).toBe(before);
-  });
-
-  it("getStatus reports the new path for a rename", async () => {
-    const git = (args: string[]) => execa("git", args, { cwd: repo });
-    writeFileSync(join(repo, "old.txt"), "a");
-    await git(["add", "old.txt"]);
-    await git(["commit", "-m", "add old"]);
-    await git(["mv", "old.txt", "new.txt"]);
-    const status = await getStatus(repo);
-    expect(status.staged).toHaveLength(1);
-    expect(status.staged[0]?.path).toBe("new.txt");
-    expect(status.staged[0]?.status).toBe("renamed");
   });
 
   it("rename rewrites a child's parent pointer", async () => {

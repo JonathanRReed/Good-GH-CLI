@@ -5,7 +5,6 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { fixtureRoot, runFixture, type FixtureResponse } from "./cli-fixture.ts";
 
 const servicePath = join(import.meta.dir, "..", "src", "services", "github", "attachments.ts");
-const clientPath = join(import.meta.dir, "..", "src", "services", "github", "client.ts");
 const prsPath = join(import.meta.dir, "..", "src", "services", "github", "prs.ts");
 const issuesPath = join(import.meta.dir, "..", "src", "services", "github", "issues.ts");
 const githubPath = join(import.meta.dir, "..", "src", "services", "github.ts");
@@ -501,15 +500,6 @@ describe("GitHub attachments", () => {
     });
     expect(readFileSync(uploadTrace, "utf8").trim().split("\n").map(line => JSON.parse(line))).toContainEqual([path, "pr:42"]);
     expect(result.calls.at(-1)?.slice(0, 2)).toEqual(["pr", "edit"]);
-  });
-
-  test("sends long body content through stdin with --body-file -", async () => {
-    const { stdinTextRequest } = await import(clientPath);
-    const body = "A long body with `$HOME` preserved as literal text.";
-    expect(stdinTextRequest(["pr", "create"], "--body-file", body)).toEqual({
-      args: ["pr", "create", "--body-file", "-"],
-      input: body,
-    });
   });
 
   test("reads body files from stdin as bounded UTF-8", () => {

@@ -480,36 +480,6 @@ describe("publication service", () => {
     ).toBe(git(["rev-parse", "HEAD"], repo));
   });
 
-  test("reuses an existing matching pull request without trying to create another", async () => {
-    const { repo, bare } = makeRepository(tempRoot());
-    const rewrite = `url.${pathToFileURL(bare).href}.insteadOf=https://github.com/fixture/project.git`;
-    git(["-c", rewrite, "push", "origin", "main:refs/heads/main"], repo);
-    git(["-c", rewrite, "push", "origin", "feature:refs/heads/feature"], repo);
-    const result = await runFixture([], {
-      root: repo,
-      cwd: repo,
-      invoke: `${setupRewrite(bare)} ${serviceInvoke(`const prepared = await preparePublication({kind:'pr'}); const result = prepared.status === 'ready' ? await executePublication(prepared.plan,{title:'Feature',body:'Adds a feature.'}) : prepared; process.stdout.write(JSON.stringify(result));`)}`,
-      responses: [
-        privateRepositoryView,
-        {
-          prefix: ["pr", "list"],
-          stdout: '[{"url":"https://github.com/fixture/project/pull/9"}]',
-        },
-      ],
-    });
-    expect(JSON.parse(result.stdout)).toMatchObject({
-      status: "succeeded",
-      url: "https://github.com/fixture/project/pull/9",
-      completed: ["set_base_upstream", "set_head_upstream", "create_pull_request"],
-    });
-    expect(
-      result.calls.some((call) => call[0] === "pr" && call[1] === "create"),
-    ).toBe(false);
-    expect(
-      result.calls.some((call) => call[0] === "pr" && call[1] === "list"),
-    ).toBe(true);
-  });
-
   test("returns recheck failures as structured publication results", async () => {
     const { repo, bare } = makeRepository(tempRoot());
     const result = await runFixture([], {

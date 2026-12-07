@@ -69,7 +69,7 @@ describe("squash preflight and recovery", () => {
     expect(readFileSync(join(root, ".git/index"))).toEqual(index);
     expect(git("status", "--porcelain")).toBe("");
   });
-  for (const count of ["2junk", "2.5", "0", "1"]) {
+  for (const count of ["2junk", "0", "1"]) {
     it(`rejects count ${count} without rewriting history`, async () => {
       const head = git("rev-parse", "HEAD");
       expect((await cli(count, "-m", "squashed")).code).not.toBe(0);

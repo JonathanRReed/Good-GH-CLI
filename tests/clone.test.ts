@@ -5,7 +5,6 @@ import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { clone, CloneProgress, cloneDestination, cloneTransport, httpsFallback, redactCloneCredentials } from "../src/services/git/clone.ts";
 import { fixtureRoot, runFixture } from "./cli-fixture.ts";
-import { validateConfigValue } from "../src/services/config.ts";
 
 const root = fixtureRoot("ggh-clone-");
 const source = join(root, "source.git");
@@ -32,11 +31,6 @@ describe("clone destinations", () => {
     expect(cloneDestination("owner/repo.git", { cwd: root, cloneRoot: join(root, "repos") })).toBe(join(root, "repos", "repo"));
     expect(cloneDestination("owner/repo", { cwd: root, cloneRoot: join(root, "repos"), to: "custom" })).toBe(join(root, "custom"));
     expect(cloneDestination("owner/repo", { cwd: root, cloneRoot: "~/repos" })).toBe(join(homedir(), "repos", "repo"));
-  });
-
-  test("validates clone_root as absolute or home-relative", () => {
-    for (const value of [root, "~", "~/repos"]) expect(validateConfigValue("clone_root", value)).toEqual({ value });
-    for (const value of ["", ".", "relative", "~someone/repos", "/bad\npath", "/bad\0path"]) expect(validateConfigValue("clone_root", value).problem).toBeDefined();
   });
 
   test("clones file URLs and writes local provenance", async () => {

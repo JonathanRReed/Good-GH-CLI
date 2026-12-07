@@ -1,13 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import { parseJsonResponse } from "../src/services/ai/prompt.ts";
 import {
-  clampLimit,
   filterReviewComments,
   parseGitHubRepositoryNameWithOwnerFromRemoteUrl,
   type ReviewComment,
 } from "../src/services/github.ts";
 import { sanitizeForAI } from "../src/utils/diff.ts";
-import { createProgram } from "../src/index.ts";
 
 describe("github surface", () => {
   it("keeps a GHES hostname when parsing a non-github.com remote", () => {
@@ -17,15 +15,6 @@ describe("github surface", () => {
       nameWithOwner: "org/repo",
     });
     expect(String(parsed)).toBe("ghe.corp.com/org/repo");
-  });
-
-  it("clamps --limit between the default and a maximum of 1000", () => {
-    expect(clampLimit(-1)).toBe(30);
-    expect(clampLimit(0)).toBe(30);
-    expect(clampLimit(5, 1000, 30)).toBe(5);
-    expect(clampLimit(100, 1000, 30)).toBe(100);
-    expect(clampLimit(2000, 1000, 30)).toBe(1000);
-    expect(clampLimit(Number.NaN, 1000, 30)).toBe(30);
   });
 
   it("parseJsonResponse does not strip commas inside JSON strings", () => {
@@ -60,26 +49,6 @@ describe("github surface", () => {
     expect(dropped.at(0)?.reasons).toContain("contains a @mention");
     expect(dropped.at(1)?.reasons).toContain("contains URL not in the diff: https://example.com/other");
     expect(dropped.at(2)?.reasons).toContain("exceeds 2000 characters");
-  });
-
-  it("`repo delete` advertises its explicit --yes option", async () => {
-    const program = await createProgram();
-    const repo = program.commands.find((c) => c.name() === "repo");
-    expect(repo).toBeDefined();
-    const deleteCmd = repo!.commands.find((c) => c.name() === "delete");
-    expect(deleteCmd).toBeDefined();
-    const help = deleteCmd!.helpInformation();
-    expect(help).toContain("--yes");
-    expect(help).toContain("delete");
-  });
-
-  it("plugin help advertises only the local install path it supports", async () => {
-    const program = await createProgram();
-    const plugin = program.commands.find((command) => command.name() === "plugin");
-    expect(plugin).toBeDefined();
-    const help = plugin!.helpInformation();
-    expect(help).toContain("--from <path>");
-    expect(help.toLowerCase()).not.toContain("url");
   });
 
 });

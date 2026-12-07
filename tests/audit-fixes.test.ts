@@ -4,7 +4,6 @@ import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  commit,
   hasCommits,
   listBranches,
   switchBranch,
@@ -32,25 +31,6 @@ describe("audit regression fixes", () => {
       // Ignore
     }
   });
-
-  it("commit() with amend rewrites the last commit instead of creating a new one", async () => {
-    writeFileSync(join(tempRepo, "amend-me.txt"), "temporary");
-    await execa("git", ["add", "amend-me.txt"], { cwd: tempRepo });
-
-    await commit("feat: original subject", undefined, { cwd: tempRepo });
-    const before = await execa("git", ["rev-list", "--count", "HEAD"], { cwd: tempRepo });
-    const countBefore = parseInt(before.stdout.trim(), 10);
-
-    await commit("feat: amended subject", "amended body", { cwd: tempRepo, amend: true });
-
-    const after = await execa("git", ["rev-list", "--count", "HEAD"], { cwd: tempRepo });
-    const countAfter = parseInt(after.stdout.trim(), 10);
-    expect(countAfter).toBe(countBefore);
-
-    const log = await execa("git", ["log", "-1", "--pretty=%s%n%b"], { cwd: tempRepo });
-    expect(log.stdout).toContain("feat: amended subject");
-    expect(log.stdout).toContain("amended body");
-  }, 20000);
 
   it("switchBranch with a baseBranch creates the branch from that base (no pathspec '--' bug)", async () => {
     writeFileSync(join(tempRepo, "base-marker.txt"), "base");

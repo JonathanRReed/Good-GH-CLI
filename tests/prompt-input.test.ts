@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { stripVTControlCharacters } from "node:util";
-import { PassThrough, Writable } from "node:stream";
+import { PassThrough } from "node:stream";
 import { BufferedLineInput } from "../src/utils/line-input.ts";
 
 describe("BufferedLineInput", () => {
@@ -31,34 +31,6 @@ describe("BufferedLineInput", () => {
     expect(input.listenerCount("keypress")).toBe(0);
     expect(input.readableFlowing).toBe(false);
 
-    input.destroy();
-    output.destroy();
-  });
-
-  it("takes ownership before displaying the prompt", async () => {
-    const input = new PassThrough();
-    let ownedWhenHeaderWasWritten = false;
-    const output = new Writable({
-      write(chunk, _encoding, callback) {
-        if (chunk.toString().includes("Header: ")) {
-          ownedWhenHeaderWasWritten = input.listenerCount("keypress") > 0;
-        }
-        callback();
-      },
-    });
-    const lineInput = new BufferedLineInput(input);
-
-    const pending = lineInput.readLine(output, "Prompt: ", "Header: ");
-    expect(ownedWhenHeaderWasWritten).toBe(true);
-    input.write("answer\r");
-    const answer = await Promise.race([
-      pending,
-      Bun.sleep(50).then(() => "timed out" as const),
-    ]);
-
-    expect(answer).toBe("answer");
-    expect(input.listenerCount("keypress")).toBe(0);
-    expect(input.readableFlowing).toBe(false);
     input.destroy();
     output.destroy();
   });

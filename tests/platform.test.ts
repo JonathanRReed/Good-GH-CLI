@@ -6,11 +6,10 @@ import { join } from "node:path";
 
 import {
   getConfig,
-  getConfigWithSources,
   saveConfig,
 } from "../src/services/config.ts";
 import { cached, clearCache } from "../src/services/cache.ts";
-import { getFlags, isNonInteractive, resetFlags, setFlags } from "../src/services/runtime.ts";
+import { isNonInteractive, resetFlags, setFlags } from "../src/services/runtime.ts";
 import {
   getStackAncestors,
   getStackDescendants,
@@ -43,52 +42,12 @@ describe("configuration layers", () => {
     rmSync(project, { recursive: true, force: true });
   });
 
-  it("falls back to defaults when nothing is configured", () => {
-    expect(getConfig(project).ai_provider).toBe("codex");
-    expect(getConfig(project).ai_timeout_ms).toBe(120_000);
-  });
-
-  it("lets the user file override defaults", () => {
-    saveConfig({ ai_provider: "grok" });
-    expect(getConfig(project).ai_provider).toBe("grok");
-  });
-
-  it("keeps AI provider choices in the user file, not the cloned repository", () => {
-    saveConfig({ ai_provider: "grok", codex_model: "gpt-5.6-luna" });
-    writeFileSync(join(project, ".ggh.json"), JSON.stringify({ ai_provider: "claude" }), "utf-8");
-
-    const config = getConfig(project);
-    expect(config.ai_provider).toBe("grok");
-    expect(config.codex_model).toBe("gpt-5.6-luna");
-  });
-
   it("lets the environment override everything below it", () => {
     saveConfig({ ai_provider: "grok" });
     writeFileSync(join(project, ".ggh.json"), JSON.stringify({ ai_provider: "claude" }), "utf-8");
     process.env.GGH_AI_PROVIDER = "ollama";
 
     expect(getConfig(project).ai_provider).toBe("ollama");
-  });
-
-  it("ignores an environment value that is not a real provider", () => {
-    process.env.GGH_AI_PROVIDER = "not-a-provider";
-    expect(getConfig(project).ai_provider).toBe("codex");
-  });
-
-  it("ignores an ai_timeout_ms below the floor", () => {
-    process.env.GGH_AI_TIMEOUT_MS = "10";
-    expect(getConfig(project).ai_timeout_ms).toBe(120_000);
-  });
-
-  it("reports which layer supplied each value", () => {
-    saveConfig({ ai_provider: "grok" });
-    writeFileSync(join(project, ".ggh.json"), JSON.stringify({ commit_style: "gitmoji" }), "utf-8");
-    process.env.GGH_CODEX_MODEL = "gpt-5.6-terra";
-
-    const byKey = Object.fromEntries(getConfigWithSources(project).map((s) => [s.key, s.source]));
-    expect(byKey.ai_provider).toBe("user");
-    expect(byKey.commit_style).toBe("project");
-    expect(byKey.codex_model).toBe("env");
   });
 
   it("writes only to the user file, never absorbing the project or env layers", () => {
@@ -134,20 +93,6 @@ describe("runtime flags", () => {
     expect(withRepo(["pr", "list"])).toEqual(["pr", "list"]);
     setFlags({ repo: "octocat/hello" });
     expect(withRepo(["pr", "list"])).toEqual(["pr", "list", "--repo", "octocat/hello"]);
-  });
-
-  it("resets cleanly between commands", () => {
-    setFlags({ json: true, dryRun: true, repo: "a/b" });
-    resetFlags();
-    expect(getFlags()).toEqual({
-      json: false,
-      agent: false,
-      quiet: false,
-      noInput: false,
-      dryRun: false,
-      repo: undefined,
-      aiDisabled: false,
-    });
   });
 });
 

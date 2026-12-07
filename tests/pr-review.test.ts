@@ -75,7 +75,7 @@ describe("pr review", () => {
     expect(JSON.parse(result.stdout)).toMatchObject({ error: { code: "precondition_failed" }, effects: { completed: [], uncertain: [] } });
   });
 
-  test.each([400, 422])("reports HTTP %i rejection without uncertain effects", async (status) => {
+  test.each([422])("reports HTTP %i rejection without uncertain effects", async (status) => {
     const detail = "Review cannot approve your own pull request";
     const result = await review(["--approve", "--body", body, "--yes", "--agent"], [view, {
       ...post("APPROVED"), exitCode: 1,

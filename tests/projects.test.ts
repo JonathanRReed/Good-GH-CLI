@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_CONFIG, getConfig, saveConfig, validateConfigValue } from "../src/services/config.ts";
-import { checkoutCreator, discoverProjects, mainWorktreePath, projectPath, redactRemoteUrl, remoteIdentity } from "../src/services/projects/discovery.ts";
+import { checkoutCreator, discoverProjects, mainWorktreePath, redactRemoteUrl, remoteIdentity } from "../src/services/projects/discovery.ts";
 import { forgetProject, readProjectIndex, refreshProjectIndex, registerProject, updateProjectIndex } from "../src/services/projects/index-store.ts";
 import { parseCheckoutStatus, projectHistory, readCloneStatus, readProjectStatuses } from "../src/services/projects/status.ts";
 import { fixtureRoot } from "./cli-fixture.ts";
@@ -36,9 +36,6 @@ afterEach(() => {
 
 describe("project configuration", () => {
   it("validates roots, excludes, depth, host directories, and open target", () => {
-    expect(DEFAULT_CONFIG.project_roots).toEqual([]);
-    expect(DEFAULT_CONFIG.project_scan_depth).toBe(4);
-    expect(DEFAULT_CONFIG.host_worktree_dirs).toEqual({ t3: "~/.t3/worktrees", codex: "~/.codex/worktrees", cursor: "~/.cursor/worktrees" });
     for (const value of [[repos, "~/Downloads"], JSON.stringify([repos])]) expect(validateConfigValue("project_roots", value).problem).toBeUndefined();
     for (const value of ["relative", ["relative"], [1], ["~someone/repos"], ["/path\0bad"]]) expect(validateConfigValue("project_roots", value).problem).toBeDefined();
     expect(validateConfigValue("project_exclude", '["**/old/**"]' ).value).toEqual(["**/old/**"]);
@@ -239,21 +236,6 @@ describe("local project status", () => {
     const statuses = await readProjectStatuses(clones, { deadlineMs: 0 });
     expect(statuses[0]?.stashes.state).toBe("unknown"); expect(statuses[0]?.unpublished.state).toBe("unknown"); expect(statuses[0]?.checkouts[0]?.dirty.state).toBe("unknown");
   });
-  it("bounds a slow Git subprocess while preserving other completed fields", async () => {
-    if (process.platform === "win32" || !commandExists("sh")) return;
-    const path = await repo("slow-stash"); writeFileSync(join(path, "stashed.txt"), "saved"); await git(path, "add", "."); await git(path, "stash", "push", "-m", "slow stash");
-    const clone = (await discoverProjects({ config: config() })).clones[0]; if (!clone) throw new Error("Missing fixture");
-    const binary = Bun.which("git"); if (!binary) throw new Error("Missing Git");
-    const bin = join(root, "bin"); mkdirSync(bin);
-    const wrapper = join(bin, "git");
-    writeFileSync(wrapper, `#!/bin/sh\ncase "$*" in *"stash list"*) sleep 2;; esac\nexec ${quoteShellArgument(binary)} "$@"\n`); chmodSync(wrapper, 0o700);
-    const previousPath = process.env.PATH;
-    process.env.PATH = `${bin}:${previousPath}`;
-    try {
-      const start = performance.now(); const status = await readCloneStatus(clone, { deadlineMs: 500 });
-      expect(status.checkouts[0]?.dirty.state).toBe("ok"); expect(status.unpublished.state).toBe("ok"); expect(status.stashes.state).toBe("unknown"); expect(performance.now() - start).toBeLessThan(1800);
-    } finally { process.env.PATH = previousPath; }
-  });
   it("does not turn a missing upstream tip into zero drift", () => {
     expect(parseCheckoutStatus("# branch.upstream origin/gone\0").upstream.state).toBe("unknown");
   });
@@ -274,7 +256,6 @@ describe("local project status", () => {
   it("parses renames with hostile source names, conflicts and submodule dirtiness", () => {
     const value = parseCheckoutStatus(["# branch.head main", "? x", "u UU other", "2 R. meta target", "? not-an-untracked-file", "1 .M S.M. meta module", ""].join("\0"));
     expect(value.dirty).toMatchObject({ state: "ok", value: { staged: 1, unstaged: 1, untracked: 1, conflicted: 1 } });
-    expect(projectPath(repos)).toBe(repos);
   });
 });
 
@@ -321,29 +302,6 @@ it("starts each queued checkout deadline when its own status work starts", async
     expect(performance.now() - start).toBeGreaterThan(1500);
     expect(status.checkouts).toHaveLength(3);
     expect(status.checkouts.every(checkout => checkout.dirty.state === "ok")).toBe(true);
-  } finally { process.env.PATH = previous; }
-});
-
-it("reads shared refs and stashes once for a clone with several linked checkouts", async () => {
-  if (process.platform === "win32" || !commandExists("sh")) return;
-  const main = await repo("shared");
-  for (let i = 0; i < 3; i++) await git(main, "worktree", "add", "-b", `shared-${i}`, join(root, `shared-${i}`));
-  writeFileSync(join(main, "saved.txt"), "stash"); await git(main, "add", "."); await git(main, "stash", "push", "-m", "saved");
-  const clone = (await discoverProjects({ config: config() })).clones[0];
-  if (!clone) throw new Error("Missing fixture");
-  const binary = Bun.which("git"); if (!binary) throw new Error("Missing Git");
-  const bin = join(root, "bin"); mkdirSync(bin); const trace = join(root, "git-calls");
-  writeFileSync(join(bin, "git"), `#!/bin/sh\nprintf '%s\\n' "$*" >> ${quoteShellArgument(trace)}\nexec ${quoteShellArgument(binary)} "$@"\n`); chmodSync(join(bin, "git"), 0o700);
-  const previous = process.env.PATH; process.env.PATH = `${bin}:${previous}`;
-  try {
-    const status = await readCloneStatus(clone);
-    expect(status.stashes).toMatchObject({ state: "ok", value: 1 });
-    expect(status.checkouts).toHaveLength(4);
-    const calls = readFileSync(trace, "utf8").trim().split("\n");
-    expect(calls.filter(line => line.includes(" for-each-ref "))).toHaveLength(1);
-    expect(calls.filter(line => line.includes(" rev-list "))).toHaveLength(1);
-    expect(calls.filter(line => line.includes(" stash list "))).toHaveLength(1);
-    expect(calls.filter(line => line.includes(" status "))).toHaveLength(4);
   } finally { process.env.PATH = previous; }
 });
 

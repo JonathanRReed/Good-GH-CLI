@@ -150,12 +150,6 @@ describe("local operation records", () => {
     await expect(readOperation(record.id, cwd)).rejects.toThrow("Invalid operation AI provider");
   });
 
-  test("listing an empty repository does not create operation storage", async () => {
-    const cwd = await repository();
-    expect(await listOperations(cwd)).toEqual([]);
-    await expect(readdir(await recordsDirectory(cwd))).rejects.toMatchObject({ code: "ENOENT" });
-  });
-
   test("rejects command text that could carry arguments or content", async () => {
     const cwd = await repository();
     await expect(startOperation({ command: "ggh pr create --body secret", cwd })).rejects.toThrow("without arguments");

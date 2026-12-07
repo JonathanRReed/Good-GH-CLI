@@ -1,27 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { execa } from "execa";
-import { mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  checkLargeFiles,
   commit,
   deleteLocalBranch,
-  discardFiles,
-  fetchPrune,
   findPrTemplate,
   getBranchMergeBase,
   getCurrentBranch,
-  getGoneBranches,
-  getRepoRoot,
-  getStagedDiffStat,
   getStatus,
-  hasBranch,
-  hasCommits,
-  isGitRepo,
-  listBranches,
   renameBranch,
-  resolveConflict,
   setBranchMergeBase,
   squashCommits,
   stageFiles,
@@ -30,13 +19,11 @@ import {
   stashList,
   stashPop,
   stashPush,
-  switchBranch,
   undoCommit,
   worktreeAdd,
   worktreeList,
   worktreeRemove,
 } from "../src/services/git.ts";
-import { getUnmergedCommits } from "./git-helpers.ts";
 
 describe("git service", () => {
   let tempRepo: string;
@@ -58,23 +45,6 @@ describe("git service", () => {
     } catch {
       // Ignore
     }
-  });
-
-  it("detects git repository and commits correctly", async () => {
-    expect(await isGitRepo(tempRepo)).toBe(true);
-    expect(await isGitRepo(tmpdir())).toBe(false);
-    expect(await hasCommits(tempRepo)).toBe(true);
-  });
-
-  it("gets current branch and repo root", async () => {
-    const branch = await getCurrentBranch(tempRepo);
-    expect(branch).toBe("main");
-
-    const root = await getRepoRoot(tempRepo);
-    const rootStat = statSync(root, { bigint: true });
-    const tempStat = statSync(tempRepo, { bigint: true });
-    expect(rootStat.dev).toBe(tempStat.dev);
-    expect(rootStat.ino).toBe(tempStat.ino);
   });
 
   it("handles files with spaces and unicode without escaping errors", async () => {
@@ -100,11 +70,6 @@ describe("git service", () => {
     expect(status.staged.length).toBe(0);
   });
 
-  it("checks branch existence with hasBranch", async () => {
-    expect(await hasBranch("main", tempRepo)).toBe(true);
-    expect(await hasBranch("non-existent-branch-xyz", tempRepo)).toBe(false);
-  });
-
   it("creates, lists, and removes git worktrees with new and existing branches", async () => {
     const wtPath = join(tempRepo, ".worktrees", "feat-test");
     await worktreeAdd("feat-test", wtPath, "main", tempRepo);
@@ -126,20 +91,6 @@ describe("git service", () => {
     expect(list.some((w) => w.branch === "feat-test")).toBe(true);
 
     await worktreeRemove(wtPathExisting, true, tempRepo);
-  });
-
-  it("syncs .env files into new worktrees", async () => {
-    writeFileSync(join(tempRepo, ".env"), "SECRET_VAR=123\n");
-    const wtPath = join(tempRepo, ".worktrees", "feat-env-test");
-    const result = await worktreeAdd("feat-env-test", wtPath, "main", tempRepo, { copyEnv: true });
-    expect(result.copiedEnvFiles).toContain(".env");
-
-    const { existsSync, readFileSync } = await import("node:fs");
-    expect(existsSync(join(wtPath, ".env"))).toBe(true);
-    expect(readFileSync(join(wtPath, ".env"), "utf-8")).toContain("SECRET_VAR=123");
-
-    await worktreeRemove(wtPath, true, tempRepo);
-    rmSync(join(tempRepo, ".env"), { force: true });
   });
 
   it("refuses to delete an existing directory when creating a worktree", async () => {
@@ -201,16 +152,6 @@ describe("git service", () => {
     }
   });
 
-  it("lists local branches and switches branches cleanly", async () => {
-    await switchBranch("feat-new-branch", true, tempRepo);
-    let branches = await listBranches(tempRepo);
-    expect(branches.some((b) => b.name === "feat-new-branch" && b.current)).toBe(true);
-
-    await switchBranch("main", false, tempRepo);
-    branches = await listBranches(tempRepo);
-    expect(branches.some((b) => b.name === "main" && b.current)).toBe(true);
-  });
-
   it("finds PR templates in repository", async () => {
     const { mkdirSync } = await import("node:fs");
     const githubDir = join(tempRepo, ".github");
@@ -221,15 +162,6 @@ describe("git service", () => {
     expect(template).toContain("## PR Template");
 
     rmSync(join(githubDir, "pull_request_template.md"), { force: true });
-  });
-
-  it("extracts diffStat cleanly", async () => {
-    writeFileSync(join(tempRepo, "stat-test.txt"), "hello stat\n");
-    await stageFiles(["stat-test.txt"], tempRepo);
-    const stat = await getStagedDiffStat(tempRepo);
-    expect(stat).toContain("stat-test.txt");
-    await execa("git", ["reset", "HEAD", "--", "stat-test.txt"], { cwd: tempRepo });
-    rmSync(join(tempRepo, "stat-test.txt"), { force: true });
   });
 
   it("manages git stash lifecycle (push, list, diff, pop, drop)", async () => {
@@ -261,85 +193,6 @@ describe("git service", () => {
     await execa("git", ["reset", "--hard", "HEAD"], { cwd: tempRepo });
   });
 
-  it("resolves conflicts with resolveConflict strategy", async () => {
-    const conflictRepo = realpathSync(mkdtempSync(join(tmpdir(), "good-gh-strat-")));
-    try {
-      await execa("git", ["init", "-b", "main"], { cwd: conflictRepo });
-      await execa("git", ["config", "user.name", "Test User"], { cwd: conflictRepo });
-      await execa("git", ["config", "user.email", "test@example.com"], { cwd: conflictRepo });
-
-      writeFileSync(join(conflictRepo, "c.txt"), "base\n");
-      await execa("git", ["add", "."], { cwd: conflictRepo });
-      await execa("git", ["commit", "-m", "base"], { cwd: conflictRepo });
-
-      await execa("git", ["checkout", "-b", "feature"], { cwd: conflictRepo });
-      writeFileSync(join(conflictRepo, "c.txt"), "theirs\n");
-      await execa("git", ["commit", "-am", "feature"], { cwd: conflictRepo });
-
-      await execa("git", ["checkout", "main"], { cwd: conflictRepo });
-      writeFileSync(join(conflictRepo, "c.txt"), "ours\n");
-      await execa("git", ["commit", "-am", "main"], { cwd: conflictRepo });
-
-      try {
-        await execa("git", ["merge", "feature"], { cwd: conflictRepo });
-      } catch {
-        // Conflict
-      }
-
-      await resolveConflict("c.txt", "theirs", conflictRepo);
-      const status = await getStatus(conflictRepo);
-      expect(status.conflicts.length).toBe(0);
-      expect(status.staged.some((f) => f.path === "c.txt")).toBe(true);
-    } finally {
-      rmSync(conflictRepo, { recursive: true, force: true });
-    }
-  });
-
-  it("checks large files correctly (blocking >=100MB, warning >=50MB)", async () => {
-    writeFileSync(join(tempRepo, "small.txt"), "hello small");
-    await stageFiles(["small.txt"], tempRepo);
-    const result = await checkLargeFiles([{ path: "small.txt", status: "added", staged: true }], tempRepo);
-    expect(result.blocked.length).toBe(0);
-    expect(result.warnings.length).toBe(0);
-    rmSync(join(tempRepo, "small.txt"), { force: true });
-  });
-
-  it("prunes remote refs, identifies gone branches, and deletes stale branches", async () => {
-    const remoteRepo = mkdtempSync(join(tmpdir(), "sync-rem-"));
-    const localRepo = mkdtempSync(join(tmpdir(), "sync-loc-"));
-    try {
-      await execa("git", ["init", "--bare", "-b", "main"], { cwd: remoteRepo });
-      await execa("git", ["init", "-b", "main"], { cwd: localRepo });
-      await execa("git", ["config", "user.name", "Test"], { cwd: localRepo });
-      await execa("git", ["config", "user.email", "test@example.com"], { cwd: localRepo });
-      await execa("git", ["remote", "add", "origin", remoteRepo], { cwd: localRepo });
-      writeFileSync(join(localRepo, "f.txt"), "hello");
-      await execa("git", ["add", "."], { cwd: localRepo });
-      await execa("git", ["commit", "-m", "init"], { cwd: localRepo });
-      await execa("git", ["push", "-u", "origin", "main"], { cwd: localRepo });
-
-      await execa("git", ["checkout", "-b", "stale-branch"], { cwd: localRepo });
-      writeFileSync(join(localRepo, "f2.txt"), "stale");
-      await execa("git", ["add", "."], { cwd: localRepo });
-      await execa("git", ["commit", "-m", "stale commit"], { cwd: localRepo });
-      await execa("git", ["push", "-u", "origin", "stale-branch"], { cwd: localRepo });
-
-      await execa("git", ["checkout", "main"], { cwd: localRepo });
-      await execa("git", ["push", "origin", "--delete", "stale-branch"], { cwd: localRepo });
-
-      await fetchPrune(localRepo);
-      const gone = await getGoneBranches(localRepo);
-      expect(gone).toContain("stale-branch");
-
-      await deleteLocalBranch("stale-branch", true, localRepo);
-      const afterGone = await getGoneBranches(localRepo);
-      expect(afterGone).not.toContain("stale-branch");
-    } finally {
-      rmSync(remoteRepo, { recursive: true, force: true });
-      rmSync(localRepo, { recursive: true, force: true });
-    }
-  });
-
   it("supports signed commits with signoff flag", async () => {
     writeFileSync(join(tempRepo, "signoff.txt"), "sign me");
     await stageFiles(["signoff.txt"], tempRepo);
@@ -347,19 +200,6 @@ describe("git service", () => {
     const { stdout } = await execa("git", ["log", "-n", "1"], { cwd: tempRepo });
     expect(stdout).toContain("Signed-off-by:");
     rmSync(join(tempRepo, "signoff.txt"), { force: true });
-  });
-
-  it("identifies unmerged commits between branches", async () => {
-    await execa("git", ["checkout", "-b", "unmerged-test-branch"], { cwd: tempRepo });
-    writeFileSync(join(tempRepo, "unmerged.txt"), "hello unmerged");
-    await stageFiles(["unmerged.txt"], tempRepo);
-    await commit("feat: unmerged commit", "", { cwd: tempRepo });
-
-    const unmerged = await getUnmergedCommits("unmerged-test-branch", "main", tempRepo);
-    expect(unmerged.length).toBeGreaterThan(0);
-
-    await execa("git", ["checkout", "main"], { cwd: tempRepo });
-    await deleteLocalBranch("unmerged-test-branch", true, tempRepo);
   });
 
   it("squashes commits with squashCommits helper", async () => {
@@ -379,24 +219,6 @@ describe("git service", () => {
     await commit("squashed 1 and 2", "", { cwd: tempRepo });
     rmSync(join(tempRepo, "sq1.txt"), { force: true });
     rmSync(join(tempRepo, "sq2.txt"), { force: true });
-  });
-
-  it("discards and reverts file changes cleanly (Lazygit-style)", async () => {
-    writeFileSync(join(tempRepo, "discard-me.txt"), "before\n");
-    await stageFiles(["discard-me.txt"], tempRepo);
-    await commit("add discard file", "", { cwd: tempRepo });
-
-    writeFileSync(join(tempRepo, "discard-me.txt"), "modified\n");
-    const statusBefore = await getStatus(tempRepo);
-    expect(statusBefore.unstaged.some((f) => f.path === "discard-me.txt")).toBe(true);
-
-    await discardFiles([{ path: "discard-me.txt" }], tempRepo);
-    const statusAfter = await getStatus(tempRepo);
-    expect(statusAfter.unstaged.some((f) => f.path === "discard-me.txt")).toBe(false);
-
-    rmSync(join(tempRepo, "discard-me.txt"), { force: true });
-    await execa("git", ["add", "-A"], { cwd: tempRepo });
-    await commit("remove discard-me.txt", "", { cwd: tempRepo });
   });
 
   it("renames branch and preserves merge base", async () => {

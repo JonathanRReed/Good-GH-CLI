@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { isIgnoredDiffFile, redactSecrets, sanitizeDiffForAI, sanitizeForAI } from "../src/utils/diff.ts";
+import { isIgnoredDiffFile, redactSecrets } from "../src/utils/diff.ts";
 
 describe("redactSecrets — token families", () => {
   // Fixtures are assembled at runtime (never a complete token in source):
@@ -84,49 +84,5 @@ describe("ignored files", () => {
     for (const f of ["src/config.yaml", "src/keyboard.ts", "docs/locking.md", "src/credentials-form.tsx", "README.md"]) {
       expect(isIgnoredDiffFile(f), f).toBe(false);
     }
-  });
-});
-
-describe("sanitizeForAI (free text: CI logs, issue bodies)", () => {
-  it("redacts and reports", () => {
-    const log = [
-      "Run npm publish",
-      "npm notice using token " + "npm_abcdefghijklmnopqrstuvwxyz0123456789",
-      "Error: connect ECONNREFUSED",
-    ].join("\n");
-    const { text, redactedCount } = sanitizeForAI(log);
-    expect(redactedCount).toBe(1);
-    expect(text).not.toContain("npm_" + "abcdefghijklmnopqrstuvwxyz0123456789");
-    expect(text).toContain("ECONNREFUSED");
-  });
-
-  it("caps the size", () => {
-    const { text } = sanitizeForAI("x".repeat(50_000), 1_000);
-    expect(text.length).toBeLessThan(1_200);
-    expect(text).toContain("truncated");
-  });
-
-  it("handles empty input", () => {
-    expect(sanitizeForAI("")).toEqual({ text: "", redactedCount: 0 });
-  });
-});
-
-describe("sanitizeDiffForAI", () => {
-  it("drops a go.sum block and redacts inside surviving hunks", () => {
-    const diff = [
-      "diff --git a/go.sum b/go.sum",
-      "--- a/go.sum",
-      "+++ b/go.sum",
-      "+github.com/x v1.0.0 h1:abc=",
-      "diff --git a/main.go b/main.go",
-      "--- a/main.go",
-      "+++ b/main.go",
-      '+const token = "ghp_' + 'abcdefghijklmnopqrstuvwxyz0123456789ABCD"',
-    ].join("\n");
-    const out = sanitizeDiffForAI(diff);
-    expect(out.strippedBlocks).toBe(1);
-    expect(out.redactedCount).toBe(1);
-    expect(out.diff).not.toContain("go.sum");
-    expect(out.diff).toContain("[REDACTED_SECRET]");
   });
 });

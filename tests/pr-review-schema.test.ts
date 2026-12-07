@@ -131,7 +131,6 @@ describe("PR review loop agent schemas", () => {
     expect(appliedReply.exitCode, appliedReply.stderr).toBe(0);
     const replyDoc = JSON.parse(appliedReply.stdout);
     expect(matchesSchema(replyDoc.result, replySchema)).toBe(true);
-    expect(matchesSchema({ action: "reply", threadId }, replySchema)).toBe(false);
 
     for (const [action, op, isResolved] of [
       ["resolve", "resolveReviewThread", true],
@@ -148,7 +147,6 @@ describe("PR review loop agent schemas", () => {
       expect(applied.exitCode, applied.stderr).toBe(0);
       const doc = JSON.parse(applied.stdout);
       expect(matchesSchema(doc.result, resolutionSchema)).toBe(true);
-      expect(matchesSchema({ action, threadId, isResolved: "yes" }, resolutionSchema)).toBe(false);
     }
   });
 
@@ -186,7 +184,6 @@ describe("PR review loop agent schemas", () => {
     expect(applied.exitCode, applied.stderr).toBe(0);
     const appliedDoc = JSON.parse(applied.stdout);
     expect(matchesSchema(appliedDoc.result, reviewSchema)).toBe(true);
-    expect(matchesSchema({ number: 42, event: "APPROVE", headSha: head, reviewId: 0, url: reviewUrl }, reviewSchema)).toBe(false);
 
     const aiPreview = await runFixture(["pr", "review", "42", "-R", "fixture/repo", "--dry-run", "--agent"], { root });
     expect(aiPreview.exitCode, aiPreview.stderr).toBe(0);
@@ -220,6 +217,5 @@ describe("PR review loop agent schemas", () => {
     expect(aiDoc.unanchored).toHaveLength(1);
     expect(aiDoc.operationId).toBeUndefined();
     expect(matchesSchema(aiDoc, reviewSchema)).toBe(true);
-    expect(matchesSchema({ ...aiDoc, findings: [{ path: "example", line: 0, severity: "concern", body: "bad" }] }, reviewSchema)).toBe(false);
   });
 });

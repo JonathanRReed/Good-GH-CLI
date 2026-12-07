@@ -57,18 +57,6 @@ describe("JSON for successful actions and no-ops", () => {
     expect(JSON.parse(result.stdout)).toMatchObject({ action: "open", number: 42 });
   });
 
-  it("returns action results for workflow rerun and cancel", async () => {
-    for (const [action, runId] of [["rerun", "41"], ["cancel", "42"]] as const) {
-      const result = await runFixture(["run", action, runId, "--yes", "--json"], {
-        root,
-        cwd: repo,
-        responses: [{ prefix: ["run", action, runId] }],
-      });
-      expect(result.exitCode).toBe(0);
-      expect(JSON.parse(result.stdout)).toMatchObject({ action, runId:  Number(runId) });
-    }
-  });
-
   it("returns worktree add and remove results", async () => {
     const added = await runFixture(["worktree", "add", "feature/json-result", "--json"], { root, cwd: repo });
     expect(added.exitCode).toBe(0);

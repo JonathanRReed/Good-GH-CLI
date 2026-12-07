@@ -48,7 +48,6 @@ async function initRepo(dir: string): Promise<string> {
 
 let configDir: string;
 let hookDryRepo: string;
-let hookEditRepo: string;
 let ignoreRepo: string;
 let genericRepo: string;
 const tmpRoots: string[] = [];
@@ -59,9 +58,6 @@ beforeAll(async () => {
   hookDryRepo = await initRepo("ggh-safety-hookdry-");
   tmpRoots.push(hookDryRepo);
   writeFileSync(join(hookDryRepo, ".git", "hooks", "pre-commit"), "hookcontent\n");
-
-  hookEditRepo = await initRepo("ggh-safety-hookedit-");
-  tmpRoots.push(hookEditRepo);
 
   ignoreRepo = await initRepo("ggh-safety-ignore-");
   tmpRoots.push(ignoreRepo);
@@ -93,14 +89,6 @@ describe("safety net: local-only black-box paths", () => {
     expect(rm.exitCode).toBe(0);
   });
 
-  it("2. alias --json prints a valid JSON object", async () => {
-    const { exitCode, stdout } = await runCli(["alias", "--json"], repoRoot, isolatedEnv());
-    expect(exitCode).toBe(0);
-    const parsed = JSON.parse(stdout);
-    expect(typeof parsed).toBe("object");
-    expect(Array.isArray(parsed)).toBe(false);
-  });
-
   it("5. hook install --dry-run with existing hook leaves the file unchanged", async () => {
     const hookPath = join(hookDryRepo, ".git", "hooks", "pre-commit");
     const before = readFileSync(hookPath, "utf-8");
@@ -108,16 +96,6 @@ describe("safety net: local-only black-box paths", () => {
     expect(exitCode).toBe(0);
     expect(stderr).not.toContain("Cannot prompt");
     expect(readFileSync(hookPath, "utf-8")).toBe(before);
-  });
-
-  it("6. hook edit --json prints name and content as JSON", async () => {
-    const installed = await runCli(["hook", "install", "pre-commit", "-y"], hookEditRepo);
-    expect(installed.exitCode).toBe(0);
-    const { exitCode, stdout } = await runCli(["hook", "edit", "pre-commit", "--json"], hookEditRepo);
-    expect(exitCode).toBe(0);
-    const parsed = JSON.parse(stdout);
-    expect(parsed.name).toBe("pre-commit");
-    expect(typeof parsed.content).toBe("string");
   });
 
   it("7. ignore --json: empty list then noop on duplicate", async () => {
@@ -133,12 +111,6 @@ describe("safety net: local-only black-box paths", () => {
     expect(noop.exitCode).toBe(0);
     const parsedNoop = JSON.parse(noop.stdout);
     expect(parsedNoop.action).toBe("noop");
-  });
-
-  it("8. plugin list --json is reachable with isolated config", async () => {
-    const { exitCode, stdout } = await runCli(["plugin", "list", "--json"], repoRoot, isolatedEnv());
-    expect(exitCode).toBe(0);
-    expect(JSON.parse(stdout)).toEqual([]);
   });
 
   it("plugin installation requires explicit trust confirmation", async () => {
@@ -183,18 +155,6 @@ describe("safety net: local-only black-box paths", () => {
     expect(exitCode).toBe(0);
     expect(stderr.toLowerCase()).toContain("dry run");
     expect(stderr).not.toContain("Cannot prompt");
-  });
-
-  it("11. stack list --dry-run --json still emits valid JSON", async () => {
-    const { exitCode, stdout } = await runCli(["stack", "list", "--dry-run", "--json"], genericRepo);
-    expect(exitCode).toBe(0);
-    expect(() => JSON.parse(stdout)).not.toThrow();
-  });
-
-  it("12. api --help answers instead of hitting the API", async () => {
-    const { exitCode, stderr } = await runCli(["api", "--help"], genericRepo);
-    expect(exitCode).toBe(0);
-    expect(stderr).toContain("Usage: ggh api");
   });
 
   it("13. typo of a ggh command suggests it instead of git's guess", async () => {

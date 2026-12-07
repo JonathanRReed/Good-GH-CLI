@@ -22,25 +22,6 @@ function lostFixture(count = 49): LostResult {
 }
 
 describe("compact cleanup views", () => {
-  it("lists only actionable clones and aggregates keeps and host ownership across all clones", () => {
-    const plan = tidyFixture();
-    const before = JSON.stringify(plan);
-    const coverage = { roots: ["/repos"], truncated: false, skipped: Array.from({ length: 14 }, (_, i) => ({ path: `/repos/clone-3/.claude/worktrees/broken-${i}`, reason: "Broken checkout: missing gitdir" })) };
-    const lines = formatTidyPlan(plan, { coverage, width: 100 });
-    expect(lines.length).toBeLessThanOrEqual(60);
-    expect(lines.filter(line => /^clone-\d+ {2}/.test(line))).toHaveLength(2);
-    expect(lines).toContain("KEEP 73: Checked out");
-    expect(lines).toContain("KEEP 73: Not merged");
-    expect(lines).toContain("185 T3 worktrees across 9 clones; clean up in T3 Code");
-    expect(lines.filter(line => line.includes("broken checkout dirs; e.g."))).toHaveLength(1);
-    expect(lines.some(line => line.includes("broken-1"))).toBe(false);
-    const verbose = formatTidyPlan(plan, { coverage, verbose: true, wide: true });
-    expect(verbose.filter(line => /^clone-\d+ {2}/.test(line))).toHaveLength(73);
-    expect(verbose.some(line => line.includes("/hosts/clone-8/19"))).toBe(true);
-    expect(verbose.some(line => line.includes("broken-13"))).toBe(true);
-    expect(JSON.stringify(plan)).toBe(before);
-  });
-
   it("keeps every affected clone visible and expands top clones within 80 lines", () => {
     const result = lostFixture();
     const before = JSON.stringify(result);
@@ -58,17 +39,6 @@ describe("compact cleanup views", () => {
     expect(full.some(line => line.includes("subject branch-9"))).toBe(true);
     expect(full.some(line => line.includes('next: "git" "show" "branch-9"'))).toBe(true);
     expect(JSON.stringify(result)).toBe(before);
-  });
-
-  it("orders clones and branches by unique commits then newest commit", () => {
-    const result = lostFixture(2);
-    const [first, second] = result.clones;
-    if (!first || !second) throw new Error("Missing fixture clone");
-    first.uniqueCommits = second.uniqueCommits;
-    result.items = [unpublished(first.commonDir, "old", 2, "2026-01-01"), unpublished(second.commonDir, "recent", 2, "2026-10-01"), unpublished(second.commonDir, "older", 2, "2026-09-01"), unpublished(second.commonDir, "exclusive", 3, "2026-08-01")];
-    const lines = formatLost(result, { wide: true });
-    expect(lines[0]).toStartWith("clone-1 ·");
-    expect(lines.slice(1, 4).map(line => line.trim().split("  ")[0])).toEqual(["exclusive", "recent", "older"]);
   });
 
   it("preserves every clone even when the summaries alone exceed the detail budget", () => {

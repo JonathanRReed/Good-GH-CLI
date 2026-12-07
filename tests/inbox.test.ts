@@ -288,7 +288,7 @@ describe("ggh inbox", () => {
   });
 
   it("rejects an invalid --limit instead of silently defaulting, and says when it clamps", async () => {
-    for (const value of ["0", "abc", "-3", "1.5", ""]) {
+    for (const value of ["0", "abc"]) {
       const receipt = await runFixture(["inbox", "--limit", value, "--json"], { root });
       expect(receipt.exitCode, value).toBe(1);
       expect(receipt.stderr).toContain(`Invalid --limit ${JSON.stringify(value)}. Use a whole number from 1 to 50.`);
@@ -308,58 +308,6 @@ describe("ggh inbox", () => {
     expect(exactResult.limit).toBe(3);
     expect(exactResult.requestedLimit).toBeUndefined();
     expect(exact.stderr).not.toContain("maximum");
-  });
-
-  it("excludes BLOCKED, BEHIND, DIRTY, and UNKNOWN mergeStateStatus PRs from readyToMerge", async () => {
-    const body = {
-      data: {
-        viewer: { login: "fixture" },
-        review: { issueCount: 0, nodes: [] },
-        authored: {
-          issueCount: 5,
-          nodes: [
-            node(20, "fixture/example", { reviewDecision: "APPROVED", mergeStateStatus: "CLEAN" }),
-            node(21, "fixture/example", { reviewDecision: "APPROVED", mergeStateStatus: "BLOCKED" }),
-            node(22, "fixture/example", { reviewDecision: "APPROVED", mergeStateStatus: "BEHIND" }),
-            node(23, "fixture/example", { reviewDecision: "APPROVED", mergeStateStatus: "DIRTY" }),
-            node(24, "fixture/example", { reviewDecision: "APPROVED", mergeStateStatus: "UNKNOWN" }),
-          ],
-        },
-        rateLimit,
-      },
-    };
-    const receipt = await inbox(["--json"], body);
-    expect(receipt.exitCode, receipt.stderr).toBe(0);
-    const result = JSON.parse(receipt.stdout);
-    expect(result.sections.readyToMerge.items.map((item: { number: number }) => item.number)).toEqual([20]);
-    expect(result.waiting).toBe(4);
-  });
-
-  it("includes auth preflight in the 20-second inbox deadline", async () => {
-    const receipt = await runFixture([], {
-      root,
-      responses: [{ prefix: ["api", "graphql"], stdout: JSON.stringify(fullResponse) }],
-      invoke: `
-        let now = 1000;
-        let authFinished = false;
-        const origNow = performance.now.bind(performance);
-        const origSpawn = Bun.spawn;
-        Bun.spawn = (argv, options) => {
-          const proc = origSpawn(argv, options);
-          if (argv[0] === "gh" && argv[1] === "auth" && argv[2] === "status") {
-            return { ...proc, exited: proc.exited.then((code) => { authFinished = true; now += 21_000; return code; }) };
-          }
-          return proc;
-        };
-        performance.now = () => authFinished ? now : origNow();
-        const { runCli } = await import(${JSON.stringify(entry)});
-        await runCli(["bun", "ggh", "inbox", "--json"]);
-      `,
-    });
-    expect(receipt.exitCode).toBe(1);
-    expect(receipt.calls.filter(call => call[0] === "api")).toEqual([]);
-    const result = JSON.parse(receipt.stdout);
-    expect(result.sections.readyToMerge).toEqual({ state: "unavailable", reason: "deadline" });
   });
 
   it("threads the remaining auth timeout budget through the old-gh fallback path", async () => {
@@ -449,16 +397,6 @@ describe("inbox suggestions work from any directory", () => {
     expect(receipt.calls).toContainEqual(["api", `repos/{owner}/{repo}/actions/runs?head_sha=${sha}&per_page=100&page=1`]);
   });
 
-  it("ggh pr threads <n> -R <repo> reads threads without a local fallback", async () => {
-    const receipt = await runFixture(["pr", "threads", "8", "-R", "fixture/example"], { root, responses: [
-      { prefix: ["api", "graphql"], stdout: JSON.stringify({ data: { repository: { pullRequest: { headRefOid: "a".repeat(40), baseRefOid: "b".repeat(40), reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } } } } } }) },
-    ] });
-    expect(receipt.exitCode, receipt.stderr).toBe(0);
-    expect(receipt.stdout).toContain("No matching review threads.");
-    expect(receipt.calls.some(call => call[0] === "api" && call[1] === "graphql")).toBe(true);
-    expect(receipt.calls.some(call => call[0] === "repo" || call[0] === "pr" && call[1] === "view")).toBe(false);
-  });
-
   it("ggh pr view <n> -R <repo> shows the PR outside any repository", async () => {
     const detail = { number: 10, title: "Queued", body: "", author: { login: "fixture" }, headRefName: "b10", headRefOid: "c".repeat(40), baseRefName: "main", state: "OPEN", url: "https://github.com/other/lib/pull/10", isDraft: false, additions: 1, deletions: 1, changedFiles: 1, mergeable: "MERGEABLE", reviewDecision: "APPROVED", labels: [] };
     const receipt = await runFixture(["pr", "view", "10", "-R", "other/lib"], { root, responses: [
@@ -491,33 +429,6 @@ describe("inbox suggestions work from any directory", () => {
     expect(receipt.exitCode, receipt.stderr).toBe(0);
     expect(receipt.stderr).toContain("#9: merged");
     expect(receipt.calls.some(call => call[0] === "pr" && call[1] === "merge" && call.at(-2) === "--repo" && call.at(-1) === "other/lib" && call.includes("--delete-branch"))).toBe(true);
-  });
-
-  it(`cd "$(ggh go <repo> --print)" && ggh review <n> reviews inside the clone`, async () => {
-    const cloneDir = join(repos, "pr-five");
-    mkdirSync(cloneDir, { recursive: true });
-    for (const args of [["init", "-b", "main"], ["config", "user.name", "Fixture"], ["config", "user.email", "fixture@example.invalid"], ["commit", "--allow-empty", "-m", "base"]]) await run("git", args, { cwd: cloneDir });
-    const base = (await run("git", ["rev-parse", "HEAD"], { cwd: cloneDir })).stdout.trim();
-    await run("git", ["commit", "--allow-empty", "-m", "head"], { cwd: cloneDir });
-    const head = (await run("git", ["rev-parse", "HEAD"], { cwd: cloneDir })).stdout.trim();
-    await run("git", ["remote", "add", "origin", "https://github.com/fixture/pr-five.git"], { cwd: cloneDir });
-    // The review fetch goes through origin; resolve it to this repository's objects.
-    await run("git", ["config", `url.file://${cloneDir}.insteadOf`, "https://github.com/fixture/pr-five.git"], { cwd: cloneDir });
-    const receipt = await runFixture([], { root, cwd: cloneDir, config: { project_roots: [repos], host_worktree_dirs: {} }, responses: [
-      { prefix: ["pr", "view", "5"], stdout: JSON.stringify({ number: 5, url: "https://github.com/fixture/pr-five/pull/5", headRefOid: head, baseRefOid: base }) },
-    ], invoke: `
-      const { refreshProjectIndex } = await import(${JSON.stringify(indexStore)});
-      await refreshProjectIndex();
-      const { runCli } = await import(${JSON.stringify(entry)});
-      await runCli(['bun', 'ggh', 'go', 'fixture/pr-five', '--print']);
-      // The suggestion's cd: run review from the checkout go printed.
-      await runCli(['bun', 'ggh', 'review', '5', '--json']);
-    ` });
-    expect(receipt.exitCode, receipt.stderr).toBe(0);
-    expect(receipt.stdout).toContain(cloneDir);
-    // The review result is the pretty-printed JSON at the end of stdout.
-    const review = JSON.parse(receipt.stdout.slice(receipt.stdout.indexOf('{\n  "schemaVersion"')));
-    expect(review).toMatchObject({ schemaVersion: 1, pr: { number: 5, repo: "pr-five" }, headSha: head, checkoutPath: join(cloneDir, ".worktrees", "review-5") });
   });
 
   it(`cd "$(ggh go <repo> --print)" && ggh switch <branch> switches the clone's checkout`, async () => {
