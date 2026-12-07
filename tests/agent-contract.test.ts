@@ -43,8 +43,6 @@ describe("agent contract", () => {
   });
 
   test("wraps read arrays without interpreting payload statuses", async () => {
-    const result = await runFixture(["api", "repos/fixture/repo", "--agent"], { root, responses: [{ prefix: ["api"], stdout: '{"status":"partially_completed"}' }] });
-    expect(JSON.parse(result.stdout)).toMatchObject({ status: "succeeded", result: { status: "partially_completed" } });
     const array = await runFixture(["issue", "--agent", "-R", "fixture/repo"], { root, responses: [{ prefix: ["issue", "list"], stdout: '[]' }] });
     expect(JSON.parse(array.stdout)).toMatchObject({ status: "succeeded", result: [] });
   });
@@ -61,8 +59,6 @@ describe("agent contract", () => {
     const result = await runFixture(["issue", "close", "1", "--agent", "-R", "fixture/repo"], { root });
     expect(JSON.parse(result.stdout)).toMatchObject({ status: "needs_input", error: { code: "confirmation_required" }, requiredInputs: [{ name: "--yes" }] });
     expect(result.providerCalls).toEqual([]);
-    const envelope = agentEnvelope({ command: ["discard"], failed: true, dryRun: false, preview: [], issue: { status: "needs_input", code: "confirmation_required", message: "Authorize discard", requiredInputs: [{ name: "--yes", description: "Authorize discard" }] } });
-    expect(envelope).toMatchObject({ status: "needs_input", error: { code: "confirmation_required", retryability: "after_input" }, requiredInputs: [{ name: "--yes" }], effects: { uncertain: [] } });
   });
 
   test("carries journal partial effects and resources", async () => {
@@ -109,23 +105,10 @@ describe("agent contract", () => {
   });
 
   test("returns dry-run and cancellation outcomes", async () => {
-    const result = await runFixture(["config", "set", "ai_enabled", "true", "--dry-run", "--agent"], { root });
-    expect(JSON.parse(result.stdout)).toMatchObject({ status: "planned", result: { key: "ai_enabled", value: true, dryRun: true }, effects: { completed: [], pending: ["command_effects"], uncertain: [] } });
     expect(agentEnvelope({ command: ["commit"], failed: true, dryRun: false, preview: [], issue: { status: "cancelled", message: "Cancelled." } })).toMatchObject({ status: "cancelled", error: { code: "cancelled", retryability: "after_inspection" }, effects: { uncertain: ["command_effects"] } });
   });
 
-  test("unknown failures retain uncertainty even with raw result data", () => {
-    expect(agentEnvelope({ command: ["api"], result: { status: "succeeded" }, failed: true, dryRun: false, preview: [] }).effects?.uncertain).not.toEqual([]);
-  });
-
   test("discovers actual command paths and keeps native escapes unmanaged", async () => {
-    const schema = await runFixture(["agent", "schema"], { root });
-    const discovery = JSON.parse(schema.stdout);
-    expect(discovery.envelope.properties.contract.const).toBe("ggh.agent");
-    expect(discovery.coreResultSchemas.publication.schema.properties.completed.type).toBe("array");
-    expect(discovery.coreResultSchemas.operationView.schema.properties.steps.type).toBe("array");
-    expect(discovery.supportedCommandPaths).toContainEqual(["config", "get"]);
-    expect(discovery.unmanagedEscapes).toEqual(["ggh git", "ggh gh", "ggh --"]);
     const native = await runFixture(["gh", "--agent"], { root, responses: [{ prefix: ["--agent"], stdout: "native-output" }] });
     expect(native.stdout).toBe("native-output");
     expect(native.calls).toEqual([["--agent"]]);

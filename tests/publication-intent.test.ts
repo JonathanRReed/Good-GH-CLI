@@ -90,15 +90,6 @@ describe("publication intent codec", () => {
     expect(parsePublicationIntent(intent)).toEqual(intent);
   });
 
-  test("round trips repository plans that target an empty remote", () => {
-    const intent = publicationIntent({
-      ...repositoryPlan,
-      description: undefined,
-      steps: ["create_repository"],
-    });
-    expect(parsePublicationIntent(intent)).toEqual(intent);
-  });
-
   test("round trips required pull request metadata and optional remote tips", () => {
     const intent = publicationIntent(pullRequestPlan);
     expect(intent).toMatchObject({

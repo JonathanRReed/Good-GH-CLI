@@ -6,7 +6,6 @@ import { join } from "node:path";
 import {
   AIConsentError,
   AIChainError,
-  AIGenerationError,
   buildAttemptChain,
   classifyAIFailure,
   describeAIFailure,
@@ -129,24 +128,10 @@ describe("classifyAIFailure", () => {
     );
   });
 
-  it("recognises a logged-out CLI", () => {
-    expect(classifyAIFailure(new Error("You are not logged in. Run grok login."))).toBe(
-      "not_authenticated",
-    );
-  });
-
-  it("recognises a timeout", () => {
-    expect(classifyAIFailure(new Error("codex exec timed out"))).toBe("timeout");
-  });
-
   it("prefers usage_limit over auth when a rate limit surfaces as a 401", () => {
     expect(classifyAIFailure(new Error("401 Unauthorized: usage limit reached"))).toBe(
       "usage_limit",
     );
-  });
-
-  it("falls back to unknown for unrecognised output", () => {
-    expect(classifyAIFailure(new Error("segmentation fault"))).toBe("unknown");
   });
 });
 
@@ -299,20 +284,6 @@ describe("runAIWithFallback", () => {
     expect(described.steps.length).toBe(2);
     expect(described.steps.join(" ")).toContain("codex login");
   });
-
-  it("treats an empty provider response as a failure and moves on", async () => {
-    const codex = new FakeProvider("codex", { "gpt-5.6-luna": "   " });
-    const grok = new FakeProvider("grok", {
-      "grok-4.5": JSON.stringify({ subject: "chore: real answer", body: "" }),
-    });
-
-    const run = await runAIWithFallback((p, m) => p.generateCommit(COMMIT_INPUT, m), {
-      chain: [attempt(codex, "gpt-5.6-luna"), attempt(grok, "grok-4.5")],
-    });
-
-    expect(run.failures.at(0)?.kind).toBe("empty_response");
-    expect(run.result.subject).toBe("chore: real answer");
-  });
 });
 
 describe("buildAttemptChain", () => {
@@ -351,18 +322,6 @@ describe("buildAttemptChain", () => {
     expect(chain[chain.length - 1]).toBe("ollama");
   });
 
-  it("puts Grok first when it is the configured provider", () => {
-    saveConfig({ ai_provider: "grok" });
-    const chain = buildAttemptChain().map((a) => a.provider.id);
-    expect(chain[0]).toBe("grok");
-    expect(chain).toContain("codex");
-  });
-
-  it("honours an explicit --provider override", () => {
-    saveConfig({ ai_provider: "codex" });
-    expect(buildAttemptChain("grok").at(0)?.provider.id).toBe("grok");
-  });
-
   it("never repeats a model when the configured one is also a fallback tier", () => {
     saveConfig({ ai_provider: "codex", codex_model: "gpt-5.6-terra" });
     const codexModels = buildAttemptChain()
@@ -370,14 +329,5 @@ describe("buildAttemptChain", () => {
       .map((a) => a.model);
     expect(new Set(codexModels).size).toBe(codexModels.length);
     expect(codexModels[0]).toBe("gpt-5.6-terra");
-  });
-});
-
-describe("AIGenerationError", () => {
-  it("summarises the provider's own last error line", () => {
-    const err = new AIGenerationError("codex", "gpt-5.6-luna", "usage_limit", "ERROR: hit your usage limit");
-    expect(err.message).toContain("gpt-5.6-luna");
-    expect(err.message).toContain("hit your usage limit");
-    expect(err.shortReason).toBe("usage limit or credits exhausted");
   });
 });

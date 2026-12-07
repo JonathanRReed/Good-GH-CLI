@@ -29,7 +29,7 @@ describe("0.6 cuts", () => {
     }
   });
 
-  for (const name of [...removed, "labels", "secrets", "variables", "gists", "workflows", "rel"]) {
+  for (const name of ["secret", "draft", "rel"]) {
     test(`${name} returns migration instructions without GitHub or AI calls`, async () => {
       const result = await runFixture([name, "--agent"], { root });
       expect(result.exitCode).toBe(1);

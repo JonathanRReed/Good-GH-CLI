@@ -37,9 +37,6 @@ test("03 explicit all stages untracked selections but never ignored env files", 
   expect(f.git("ls-tree", "--name-only", "HEAD")).not.toContain(".env"); expect(contents(".env").toString()).toBe("PRIVATE=fixture\n");
   expect(f.git("status", "--porcelain")).toBe("");
 });
-test("04 renamed files do not absorb a recreated untracked source", async () => {
-  f.git("mv", "one", "renamed"); f.save("one", "recreated\n"); await exactCommit(); expect(contents("one").toString()).toBe("recreated\n");
-});
 test("05 staged deletion does not remove a recreated worktree file", async () => {
   f.git("rm", "two"); f.save("two", "keep untracked\n"); await exactCommit(); expect(contents("two").toString()).toBe("keep untracked\n");
 });

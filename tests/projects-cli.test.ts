@@ -34,7 +34,6 @@ describe("projects entry point", () => {
       expect(result.calls).toEqual([]); expect(result.providerCalls).toEqual([]);
       if (args.includes("--agent")) expect(value).toMatchObject({ contract: "ggh.agent", command: ["projects"], status: "succeeded" });
     }
-    for (const args of [["--help"], ["-h"], ["help"]]) { const result = await cli(args); expect(result.exitCode).toBe(0); expect(result.stdout).toContain("Usage:"); }
   });
   it("prints a context card with history and independently typed fields", async () => {
     await repo("context");

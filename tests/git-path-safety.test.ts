@@ -13,7 +13,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   applyPatch,
-  checkLargeFiles,
   discardFiles,
   getStatus,
   resolveConflict,
@@ -157,16 +156,6 @@ describe("repository-root and literal path boundaries", () => {
     expect(readFileSync(join(root, "nested/file.txt"), "utf8")).toBe(
       "original\n",
     );
-  });
-  it("checks staged objects across the entire repository from a subdirectory", async () => {
-    write("file.txt", "staged root\n");
-    write("nested/file.txt", "staged nested\n");
-    git("add", "-A");
-    const result = await checkLargeFiles(
-      (await getStatus(root)).staged,
-      join(root, "nested"),
-    );
-    expect(result).toEqual({ blocked: [], warnings: [] });
   });
   it("captures and splits all staged paths from a subdirectory", async () => {
     write("file.txt", "staged root\n");

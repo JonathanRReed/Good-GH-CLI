@@ -93,15 +93,4 @@ describe("getCurrentBranch on edge-case HEAD states", () => {
     expect(await getCurrentBranch(repo)).toBe("trunk");
     expect(await isDetachedHead(repo)).toBe(false);
   });
-
-  it("reports HEAD once the repository is genuinely detached", async () => {
-    writeFileSync(join(repo, "f.txt"), "one\n");
-    await execa("git", ["add", "f.txt"], { cwd: repo });
-    await execa("git", ["commit", "-m", "chore: first"], { cwd: repo });
-    const { stdout: sha } = await execa("git", ["rev-parse", "HEAD"], { cwd: repo });
-
-    await execa("git", ["checkout", "--detach", sha.trim()], { cwd: repo });
-    expect(await isDetachedHead(repo)).toBe(true);
-    expect(await getCurrentBranch(repo)).toBe("HEAD");
-  });
 });

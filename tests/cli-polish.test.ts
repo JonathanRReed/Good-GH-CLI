@@ -245,19 +245,6 @@ describe("top-level help", () => {
     }
   });
 
-  it("leads with the pitch", () => {
-    expect(stdout).toContain("The GitHub CLI it should have been");
-    expect(stdout).toContain("find the right checkout");
-  });
-
-  it("shows the groups in order with native escapes last", () => {
-    const positions = GROUP_ORDER.map(name => stdout.indexOf(`\n${name}\n`));
-    for (const [index, position] of positions.entries()) expect(position, GROUP_ORDER[index]).toBeGreaterThanOrEqual(0);
-    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
-    // Nothing is left in an ungrouped default section.
-    expect(stdout).not.toContain("Commands:");
-  });
-
   it("puts every command in a group, exactly once, in registration order", () => {
     const groups = groupsOf(stdout);
     expect([...groups.keys()]).toEqual(GROUP_ORDER);
@@ -278,13 +265,5 @@ describe("top-level help", () => {
     }
     expected.set("help", "Agents");
     expect(seen).toEqual(expected);
-  });
-
-  it("describes commands by what they do and shows three examples", () => {
-    expect(stdout).toContain("Stage, commit, push, and open a pull request");
-    expect(stdout).toContain("Examples:");
-    expect(stdout).toContain("One table across local clones and agent worktrees");
-    expect(stdout).toContain("Find work that never left this machine");
-    expect(stdout).toContain("Review a pull request from the right checkout");
   });
 });

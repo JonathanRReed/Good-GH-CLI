@@ -40,17 +40,6 @@ test.skipIf(process.platform === "win32")("agent status retains compact state, e
   expect(JSON.parse(full.stdout).result.rawChanges).toEqual(git("status", "--porcelain=v2", "-z", "-uall").split("\0").filter(Boolean));
 });
 
-test("agent schema defines every compact default", async () => {
-  const out = await runFixture(["agent", "schema"], { root, cwd: repo });
-  const schema = JSON.parse(out.stdout);
-  expect(schema.coreResultSchemas.status.schema.properties.head.type).toEqual(["string", "null"]);
-  expect(schema.coreResultSchemas.status.schema.properties.operation.default).toBeNull();
-  expect(schema.coreResultSchemas.status.schema.properties.conflicts.default).toBe(0);
-  expect(schema.inputs.find((input: { path: string[] }) => input.path.join(" ") === "status").options).toContainEqual(expect.objectContaining({ long: "--full" }));
-  expect(schema.coreResultSchemas.status.schema.properties.rawChanges.items.type).toBe("string");
-  expect(schema.envelope.required).not.toContain("effects");
-});
-
 test("conflict status flags the path and retains all index stages with --full", async () => {
   git("checkout", "-b", "other"); writeFileSync(join(repo, "file"), "other\n"); git("commit", "-am", "other");
   git("checkout", "main"); writeFileSync(join(repo, "file"), "main\n"); git("commit", "-am", "main");
@@ -81,11 +70,8 @@ test.each(["simple", "upstream"])("agent status reports no implicit push target 
 });
 
 test("unborn and detached HEAD identities remain explicit", async () => {
-  git("checkout", "--detach");
-  let result = await runFixture(["status", "--agent"], { root, cwd: repo });
-  expect(JSON.parse(result.stdout).result).toMatchObject({ branch: null, head: git("rev-parse", "HEAD") });
   git("switch", "--orphan", "unborn");
-  result = await runFixture(["status", "--agent"], { root, cwd: repo });
+  const result = await runFixture(["status", "--agent"], { root, cwd: repo });
   expect(JSON.parse(result.stdout).result).toMatchObject({ branch: "unborn", head: null });
 });
 

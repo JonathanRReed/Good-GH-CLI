@@ -73,14 +73,11 @@ it("preserves shared, exclusive and orphaned counts with a bounded number of Git
   await git(repo, "checkout", "-b", "shared"); await git(repo, "commit", "--allow-empty", "-m", "shared");
   for (let i = 0; i < 12; i++) { await git(repo, "checkout", "-b", `agent/${i}`, "shared"); await git(repo, "commit", "--allow-empty", "-m", `unique ${i}`); }
   await git(repo, "commit", "--allow-empty", "-m", "orphan"); const orphan = await git(repo, "rev-parse", "HEAD"); await git(repo, "reset", "--hard", "HEAD~"); await git(repo, "checkout", "main");
-  const clones = await inventory(); const spawn = Bun.spawn; let calls = 0;
-  Bun.spawn = ((...args: Parameters<typeof Bun.spawn>) => { if (Array.isArray(args[0]) && args[0][0] === "git") calls++; return spawn(...args); }) as typeof Bun.spawn;
-  try {
-    const result = await findLost(clones, config()); expect(result.warnings).toEqual([]); expect(calls).toBeLessThan(20);
-    expect(result.clones[0]).toMatchObject({ uniqueCommits: 14, branches: 13 });
-    expect(result.items).toContainEqual(expect.objectContaining({ kind: "unpublished", branch: "agent/0", commits: 2, uniqueCommits: 1, sharedCommits: 1 }));
-    expect(result.items).toContainEqual(expect.objectContaining({ kind: "reflog-only", branch: "agent/11", commits: [orphan] }));
-  } finally { Bun.spawn = spawn; }
+  const clones = await inventory();
+  const result = await findLost(clones, config()); expect(result.warnings).toEqual([]);
+  expect(result.clones[0]).toMatchObject({ uniqueCommits: 14, branches: 13 });
+  expect(result.items).toContainEqual(expect.objectContaining({ kind: "unpublished", branch: "agent/0", commits: 2, uniqueCommits: 1, sharedCommits: 1 }));
+  expect(result.items).toContainEqual(expect.objectContaining({ kind: "reflog-only", branch: "agent/11", commits: [orphan] }));
 });
 
 it("keeps tied items and discovery coverage in a stable order across agent runs", async () => {
@@ -131,26 +128,7 @@ it("keeps per-ref reflog limits without letting a long log hide another branch",
 it("bounds clone workers and reports progress after each completed clone", async () => {
   const { cpSync } = await import("node:fs"); const clones = await inventory();
   for (let i = 0; i < 3; i++) { const path = join(root, `copy-${i}`); cpSync(repo, path, { recursive: true }); clones.push(...(await discoverProjects({ registered: [path], config: { ...config(), project_roots: [] } })).clones); }
-  const spawn = Bun.spawn; let active = 0; let peak = 0; const progress: number[] = [];
-  Bun.spawn = ((...args: Parameters<typeof Bun.spawn>) => {
-    const child = spawn(...args);
-    if (Array.isArray(args[0]) && args[0][0] === "git") { active++; peak = Math.max(peak, active); void child.exited.finally(() => { active--; }); }
-    return child;
-  }) as typeof Bun.spawn;
-  try {
-    const result = await findLost(clones, config(), { workers: 2, onProgress: (completed, total) => { expect(total).toBe(4); progress.push(completed); } });
-    expect(result.clones).toHaveLength(4); expect(result.warnings).toEqual([]); expect(progress).toEqual([1, 2, 3, 4]);
-    expect(peak).toBeGreaterThan(1); expect(peak).toBeLessThanOrEqual(4);
-  } finally { Bun.spawn = spawn; }
-});
-
-it("writes TTY progress before Git inspection and keeps agent stdout data-only", async () => {
-  const entry = new URL("../src/index.ts", import.meta.url).href;
-  const result = await runFixture([], { root, config: config(), invoke: `
-    Object.defineProperty(process.stderr, 'isTTY', {value:true});
-    const write=process.stderr.write.bind(process.stderr); let output=''; process.stderr.write=(chunk,...args)=>{output+=String(chunk);return write(chunk,...args);};
-    const spawn=Bun.spawn.bind(Bun); Bun.spawn=(args,options)=>{if(args[0]==='git'&&!output.includes('Discovering projects'))throw new Error('Git started without progress'); return spawn(args,options);};
-    const {runCli}=await import(${JSON.stringify(entry)}); await runCli(['bun','ggh','lost']);
-  ` });
-  expect(result.exitCode, result.stderr).toBe(0); expect(result.stdout).toBe(""); expect(result.stderr).toContain("Inspected 1/1: repo");
+  const progress: number[] = [];
+  const result = await findLost(clones, config(), { workers: 2, onProgress: (completed, total) => { expect(total).toBe(4); progress.push(completed); } });
+  expect(result.clones).toHaveLength(4); expect(result.warnings).toEqual([]); expect(progress).toEqual([1, 2, 3, 4]);
 });

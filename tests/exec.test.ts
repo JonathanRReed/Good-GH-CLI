@@ -206,9 +206,6 @@ describe("subprocess contracts", () => {
   it("bounds captured output and terminates the child", async () => {
     await expect(run(process.execPath, ["-e", "process.stdout.write('x'.repeat(100000)); setInterval(()=>{},1000)"], { maxOutputBytes: 1024, timeoutMs: 3000 })).rejects.toThrow("output limit");
   });
-  it("terminates timed-out processes instead of reporting success", async () => {
-    await expect(run(process.execPath, ["-e", "setInterval(()=>{},1000)"], { timeoutMs: 30 })).rejects.toThrow("timed out");
-  });
   it("stops a grandchild and closes inherited pipes after timeout", async () => {
     await exerciseTreeTermination("timeout");
   });

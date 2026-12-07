@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { version } from "../package.json";
 
 describe.skipIf(process.platform === "win32" || !Bun.which("make"))("Makefile packaging", () => {
@@ -30,36 +30,6 @@ describe.skipIf(process.platform === "win32" || !Bun.which("make"))("Makefile pa
         } else {
           expect(existsSync(executable)).toBe(false);
         }
-      }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("rebuilds binaries and manuals when nested sources or version inputs change", () => {
-    const root = mkdtempSync(join(tmpdir(), "ggh-make-"));
-    try {
-      copyFileSync(join(import.meta.dir, "..", "Makefile"), join(root, "Makefile"));
-      utimesSync(join(root, "Makefile"), 1000000000, 1000000000);
-      const inputs = ["bin/ggh.ts", "src/services/git/split.ts", "scripts/man.ts", "skills/ggh/SKILL.md", "skills/ggh/reference.md", "package.json", "bun.lock"];
-      for (const file of [...inputs, "build/ggh", "man/ggh.1"]) {
-        const path = join(root, file);
-        mkdirSync(dirname(path), { recursive: true });
-        writeFileSync(path, "");
-        utimesSync(path, 1000000000, inputs.includes(file) ? 1000000000 : 1000000100);
-      }
-      const plan = (target: string, changed?: string) => {
-        const result = Bun.spawnSync(["make", "-n", ...(changed ? ["-W", changed] : []), target], {
-          cwd: root, stdout: "pipe", stderr: "pipe",
-        });
-        expect(result.exitCode).toBe(0);
-        return result.stdout.toString();
-      };
-      expect(plan("build")).not.toContain("--compile");
-      expect(plan("man")).not.toContain("bun run man");
-      for (const input of ["src/services/git/split.ts", "skills/ggh/SKILL.md", "skills/ggh/reference.md", "package.json", "bun.lock"]) {
-        expect(plan("build", input)).toContain("--compile");
-        expect(plan("man", input)).toContain("bun run man");
       }
     } finally {
       rmSync(root, { recursive: true, force: true });

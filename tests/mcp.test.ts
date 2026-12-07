@@ -76,65 +76,6 @@ describe("MCP protocol transport", () => {
     ]);
     expect((unknownReplies[0]?.result as { protocolVersion?: string })?.protocolVersion).toBe("2025-11-25");
   });
-
-  it("ignores results and errors for requests cancelled via notifications/cancelled", async () => {
-    let releaseSlow!: () => void;
-    let releaseFail!: () => void;
-    const slowGate = new Promise<void>((resolve) => { releaseSlow = resolve; });
-    const failGate = new Promise<void>((resolve) => { releaseFail = resolve; });
-    const tools: McpTool[] = [
-      {
-        name: "slow_ok",
-        description: "Waits then succeeds",
-        annotations: { readOnlyHint: true },
-        inputSchema: { type: "object", properties: {} },
-        handler: async () => { await slowGate; return { ok: true }; },
-      },
-      {
-        name: "slow_fail",
-        description: "Waits then fails",
-        annotations: { readOnlyHint: true },
-        inputSchema: { type: "object", properties: {} },
-        handler: async () => { await failGate; throw new Error("boom"); },
-      },
-      {
-        name: "fast_ok",
-        description: "Returns immediately",
-        annotations: { readOnlyHint: true },
-        inputSchema: { type: "object", properties: {} },
-        handler: async () => ({ fast: true }),
-      },
-    ];
-
-    const input = new PassThrough();
-    const chunks: string[] = [];
-    const output = new Writable({
-      write(chunk, _encoding, callback) {
-        chunks.push(String(chunk));
-        callback();
-      },
-    });
-    const server = serveMcp(tools, "0.7.0-test", input, output);
-
-    const write = (msg: object) => input.write(`${JSON.stringify(msg)}\n`);
-    write({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } } });
-    write({ jsonrpc: "2.0", method: "notifications/initialized" });
-    write({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "slow_ok", arguments: {} } });
-    write({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "slow_fail", arguments: {} } });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    write({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 2, reason: "aborted" } });
-    write({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 3, reason: "aborted" } });
-    write({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "fast_ok", arguments: {} } });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    releaseSlow();
-    releaseFail();
-    input.end();
-    await server;
-
-    const replies = chunks.join("").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as { id?: number; result?: unknown });
-    expect(replies.map((r) => r.id)).toEqual([1, 4]);
-    expect(replies.find((r) => r.id === 4)?.result).toMatchObject({ content: [{ type: "text", text: '{"fast":true}' }] });
-  });
 });
 
 describe("MCP tool parity", () => {

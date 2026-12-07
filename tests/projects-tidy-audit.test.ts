@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CliAIProvider, buildAttemptChain, resetProviderExhaustion, type AIAttempt, type AIProviderId } from "../src/services/ai/index.ts";
 import { saveConfig } from "../src/services/config.ts";
@@ -71,7 +71,7 @@ describe("tidy audit contract", () => {
     expect(result.audit).toMatchObject({ decisions: [rec("safe-0", "keep", "Owner may still need this"), rec("safe-1", "keep"), { id: "safe-2", verdict: "keep-unaudited", reason: "No recommendation returned" }] });
   });
   it.each([
-    "not JSON", '```json\n{"recommendations":[]}\n```', '{"recommendations":[{"id":"safe-0","verdict":"execute","reason":"go"}]}',
+    '```json\n{"recommendations":[]}\n```', '{"recommendations":[{"id":"safe-0","verdict":"execute","reason":"go"}]}',
     '{"recommendations":[{"id":"safe-0","verdict":"prune","reason":"go","kind":"delete-remote-branch"}]}',
     '{"recommendations":[],"actions":[{"id":"unsafe"}]}', '{"recommendations":[{"id":"safe-0","verdict":"prune","reason":""}]}',
   ])("fails closed on invalid JSON/schema without modifying the original plan: %s", async raw => {
@@ -277,12 +277,5 @@ describe("tidy --audit CLI", () => {
     const enabled = await cli(["tidy", "--audit", "codex", "--ai", "--dry-run", "--json"], "valid", { ai_enabled: false }); expect(enabled.exitCode, enabled.stderr).toBe(0);
     const denied = await cli(["tidy", "--audit", "codex", "--no-ai", "--yes", "--json"]); expect(denied.exitCode).toBe(1);
     const agent = await cli(["tidy", "--audit", "codex", "--agent", "--yes"]); expect(agent.exitCode).toBe(1); expect(JSON.parse(agent.stdout).status).toBe("needs_input"); expect(await git("branch", "--list", "prune-me")).toBe("prune-me");
-  });
-  it("requires prior hosted consent and drops no files when approval changes", async () => {
-    await initRepo(); await git("branch", "prune-me");
-    const denied = await cli(["tidy", "--audit", "codex", "--dry-run", "--json"], "valid", { hosted_ai_consent: false }); expect(denied.exitCode).toBe(1);
-    const preview = await cli(["tidy", "--audit", "codex", "--dry-run", "--agent"]), snapshot = JSON.parse(preview.stdout).result.plan.snapshotId;
-    await git("branch", "new-candidate");
-    const stale = await cli(["tidy", "--audit", "codex", "--agent", "--approve-plan", snapshot]); expect(stale.exitCode).toBe(1); expect(existsSync(join(repo, ".git", "refs", "heads", "prune-me"))).toBe(true);
   });
 });

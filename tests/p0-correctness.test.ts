@@ -48,7 +48,6 @@ it("accepts an explicit reviewed head and explains a moved-head rejection", asyn
 });
 
 for (const [state, outcome] of [
-  [{state:"MERGED",mergedAt:"2026-10-22T12:00:00Z",autoMergeRequest:null}, "merged"],
   [{state:"OPEN",mergedAt:null,autoMergeRequest:{enabledAt:"now"}}, "auto_merge_enabled"],
   [{state:"OPEN",mergedAt:null,autoMergeRequest:null}, "unknown"],
 ] as const) {

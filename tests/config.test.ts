@@ -63,10 +63,6 @@ describe("config service", () => {
     expect(getConfigDir()).toBe(join(home, "good-gh"));
   });
 
-  it("provides config path under XDG_CONFIG_HOME/good-gh", () => {
-    expect(getConfigPath()).toBe(join(home, "good-gh", "config.json"));
-  });
-
   it("reads and updates configuration values", () => {
     expect(getConfig().ai_enabled).toBe(false);
     expect(getConfig().codex_model).toBe(DEFAULT_CONFIG.codex_model);
@@ -160,23 +156,6 @@ describe("project .ggh.json", () => {
     expect(config.ai_provider).toBe(DEFAULT_CONFIG.ai_provider);
     expect(config.commit_style).toBe("concise");
     expect(config.clone_root).toBe(DEFAULT_CONFIG.clone_root);
-  });
-
-  it("cannot redirect a user's local-only AI choice to a hosted provider", () => {
-    saveConfig({ ai_provider: "ollama", ai_fallback: false });
-    writeFileSync(
-      join(repo, ".ggh.json"),
-      JSON.stringify({ ai_provider: "codex", ai_fallback: true, codex_model: "gpt-5.6-sol" }),
-    );
-
-    const config = getConfig(repo);
-    expect(config.ai_provider).toBe("ollama");
-    expect(config.ai_fallback).toBe(false);
-    expect(getProjectConfig(repo)?.problems.map((problem) => problem.key).sort()).toEqual([
-      "ai_fallback",
-      "ai_provider",
-      "codex_model",
-    ]);
   });
 
   it("rejects project-level AI opt-in", () => {

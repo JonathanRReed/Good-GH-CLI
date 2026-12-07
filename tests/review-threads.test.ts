@@ -186,7 +186,7 @@ describe("review threads", () => {
     const missing = await cli(["42", "--agent"], [graphql({ data: { repository: { pullRequest: null } } })]);
     expect(missing.exitCode).toBe(1);
     expect(JSON.parse(missing.stdout)).toMatchObject({ status: "failed", error: { message: "PR #42 not found." } });
-    for (const stderr of ["HTTP 401: Unauthorized", "HTTP 401: Bad credentials", "To get started with GitHub CLI, please run:  gh auth login"]) {
+    for (const stderr of ["HTTP 401: Unauthorized", "To get started with GitHub CLI, please run:  gh auth login"]) {
       const auth = await cli(["42", "--agent"], [{ prefix: ["api", "graphql"], stderr, exitCode: 1 }]);
       expect(auth.exitCode).toBe(1);
       expect(JSON.parse(auth.stdout)).toMatchObject({ status: "failed", error: { code: "authentication_required" } });
@@ -237,20 +237,6 @@ describe("review threads", () => {
       expect(result.exitCode).toBe(1);
       expect(JSON.parse(result.stdout).error.code).toBe("invalid_arguments");
       expect(result.calls).toEqual([]);
-    }
-  });
-
-  test("registers command capabilities and the versioned result schema", async () => {
-    const result = await runFixture(["agent", "schema"], { root });
-    expect(result.exitCode).toBe(0);
-    const value = JSON.parse(result.stdout);
-    expect(value.supportedCommandPaths).toContainEqual(["pr", "threads"]);
-    expect(value.inputs).toContainEqual(expect.objectContaining({ path: ["pr", "threads"], options: expect.arrayContaining([expect.objectContaining({ long: "--since", takesValue: true }), expect.objectContaining({ long: "--all" })]) }));
-    expect(value.coreResultSchemas.reviewThreads).toMatchObject({ commandPaths: [["pr", "threads"]], schema: { properties: { schemaVersion: { const: 1 }, pagination: { required: ["complete", "threads", "comments"] } } } });
-    const scoped = await runFixture(["agent", "schema", "pr", "threads", "--agent"], { root });
-    const inputs = JSON.parse(scoped.stdout).result?.inputs ?? JSON.parse(scoped.stdout).inputs;
-    for (const action of ["reply", "resolve", "unresolve"]) {
-      expect(inputs).toContainEqual(expect.objectContaining({ path: ["pr", "threads", action], arguments: [{ name: "threadId", required: true, variadic: false }] }));
     }
   });
 

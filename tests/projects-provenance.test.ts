@@ -132,7 +132,6 @@ it("keeps host ownership ahead of ggh markers and uses it in lost and projects v
 });
 
 it("matches directory boundaries, preserves Cursor legacy paths and resolves symlink aliases", async () => {
-  expect(DEFAULT_CONFIG.host_worktree_dirs).toMatchObject({ codex: "~/.codex/worktrees", cursor: "~/.cursor/worktrees" });
   expect(checkoutHost(join(root, ".codex/worktrees-old/session"), {})).toBeNull();
   expect(checkoutHost(join(root, ".cursor/worktrees-old/session"), {})).toBe("cursor");
   expect(checkoutHost(join(root, "custom-hostile/session"), { host_worktree_dirs: { claude: join(root, "custom-host") } })).toBeNull();

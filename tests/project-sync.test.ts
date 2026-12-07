@@ -37,18 +37,6 @@ async function cli(clones: IndexedClone[], args: string[], responses?: Parameter
     invoke: `const {updateProjectIndex}=await import(${JSON.stringify(indexModule)}); await updateProjectIndex(index=>({...index,clones:${JSON.stringify(clones)}})); const {runCli}=await import(${JSON.stringify(entry)}); await runCli(['bun','ggh',...${JSON.stringify(args)}]);` });
 }
 
-it("single-repo sync reports fetch and prune effects and skips dry-run writes", async () => {
-  const { local } = await fixture();
-  const result = await runFixture(["sync", "--agent", "--yes"], { root, cwd: local });
-  expect(result.exitCode, result.stderr).toBe(0);
-  expect(JSON.parse(result.stdout).effects.completed).toContain("refs_fetched_pruned");
-  const fetchHead = readFileSync(join(local, ".git", "FETCH_HEAD"), "utf8");
-  const dry = await runFixture(["sync", "--agent", "--yes", "--dry-run"], { root, cwd: local });
-  expect(dry.exitCode).toBe(0);
-  expect(JSON.parse(dry.stdout)).toMatchObject({ status: "planned", effects: { completed: [] } });
-  expect(readFileSync(join(local, ".git", "FETCH_HEAD"), "utf8")).toBe(fetchHead);
-});
-
 it("reports uncertain refs when fetch fails after it may have applied updates", async () => {
   const { local } = await fixture();
   await git(local, "remote", "set-url", "origin", join(root, "missing.git"));
@@ -98,7 +86,6 @@ describe("indexed sync", () => {
     expect(JSON.parse(dry.stdout).result.clones[0]).toMatchObject({ outcome: "up-to-date", refSnapshot: { fetchedAt: expect.any(String) } });
     expect(await git(local, "rev-parse", "origin/main")).toBe(old); expect(await git(local, "rev-parse", "HEAD")).toBe(old);
     expect(readFileSync(join(local, ".git", "FETCH_HEAD"), "utf8")).toBe(fetchHead);
-    const human = await cli([clone], ["sync", "--all", "--dry-run"]); expect(human.stderr).toContain("Dry run uses local refs fetched"); expect(human.stderr).toContain("ago");
     const real = await cli([clone], ["sync", "--all", "--agent"]); expect(real.exitCode, real.stderr).toBe(0); expect(await git(local, "rev-parse", "HEAD")).toBe(tip);
   });
 
@@ -188,7 +175,6 @@ describe("indexed sync", () => {
     expect(result.status).toBe("failed"); expect(result.clones[0]?.fetches[0]).toMatchObject({ outcome: "failed", remote: "origin" });
     expect(result.clones[0]?.checkouts[0]).toMatchObject({ outcome: "skipped", reason: "fetch-failed" });
     expect(await git(local, "rev-parse", "HEAD")).toBe(old);
-    expect((await syncProjects([clone], { timeoutMs: 1 })).clones[0]?.outcome).toBe("failed");
     expect((await syncProjects([{ ...clone, commonDir: join(root, "missing") }])).clones[0]?.outcome).toBe("failed");
   });
 

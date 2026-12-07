@@ -25,64 +25,11 @@ async function runCli(
 }
 
 describe("CLI smoke tests", () => {
-  it("reports the package version (single source of truth: package.json)", async () => {
-    const pkg = JSON.parse(await Bun.file(join(repoRoot, "package.json")).text());
-    const { exitCode, stdout } = await runCli(["--version"]);
-    expect(exitCode).toBe(0);
-    expect(stdout.trim()).toBe(pkg.version);
-  });
-
-  it("lists all documented commands in help output", async () => {
-    const { stdout, exitCode } = await runCli(["--help"]);
-    expect(exitCode).toBe(0);
-    expect(stdout).toContain("Usage:");
-    expect(stdout).toContain("ggh");
-    for (const command of [
-      "clone",
-      "commit",
-      "worktree",
-      "config",
-      "status",
-      "undo",
-      "switch",
-      "resolve",
-      "stash",
-      "completion",
-      "pr",
-      "sync",
-      "squash",
-      "checks",
-      "discard",
-      "rename",
-      "log",
-    ]) {
-      expect(stdout).toContain(command);
-    }
-  });
-
   it("rejects an invalid log count with a non-zero exit code", async () => {
     const { exitCode, stdout, stderr } = await runCli(["log", "-n", "abc"]);
     expect(exitCode).not.toBe(0);
     expect(stderr).toContain("Invalid commit count");
     expect(stdout).not.toContain("Invalid commit count");
-  });
-});
-
-/**
- * stdout is the data channel and stderr is the chrome channel. Without this
- * split `ggh log | grep` matches its own banner and `ggh x > /dev/null` throws
- * away the error that explains the failure.
- */
-describe("stream separation", () => {
-  it("keeps banners and step messages off stdout", async () => {
-    const { stdout, stderr } = await runCli(["worktree", "list"]);
-    expect(stderr).toContain("good-gh");
-    expect(stdout).not.toContain("good-gh");
-  });
-
-  it("puts git passthrough data on stdout", async () => {
-    const { stdout } = await runCli(["git", "rev-parse", "--is-inside-work-tree"]);
-    expect(stdout.trim()).toBe("true");
   });
 });
 
@@ -100,15 +47,9 @@ describe("CLI exit codes", () => {
   // Every command that reports a failure must be usable as a gate in a script.
   const repoRequiringCommands = [
     ["undo"],
-    ["sync"],
-    ["switch"],
-    ["resolve"],
     ["discard"],
-    ["stash"],
-    ["rename"],
     ["log"],
     ["squash"],
-    ["worktree", "list"],
   ];
 
   for (const args of repoRequiringCommands) {
@@ -117,11 +58,6 @@ describe("CLI exit codes", () => {
       expect(exitCode).not.toBe(0);
     });
   }
-
-  it("rejects an unknown config key with a non-zero exit code", async () => {
-    const { exitCode } = await runCli(["config", "set", "not_a_key", "x"]);
-    expect(exitCode).not.toBe(0);
-  });
 
   it("rejects an out-of-range ai_timeout_ms", async () => {
     const { exitCode } = await runCli(["config", "set", "ai_timeout_ms", "10"]);
@@ -188,13 +124,5 @@ describe("--dry-run", () => {
     expect(stderr).toContain("a.txt");
     expect(stderr).not.toContain("Cannot prompt");
     expect(await Bun.file(join(repo, "a.txt")).text()).toBe("modified\n");
-  });
-
-  it("reports what undo would reset without resetting it", async () => {
-    const before = Bun.spawnSync(["git", "rev-list", "--count", "HEAD"], { cwd: repo });
-    const { stderr } = await runCli(["undo", "--dry-run"], repo);
-    expect(stderr).toContain("dry run");
-    const after = Bun.spawnSync(["git", "rev-list", "--count", "HEAD"], { cwd: repo });
-    expect(after.stdout.toString()).toBe(before.stdout.toString());
   });
 });

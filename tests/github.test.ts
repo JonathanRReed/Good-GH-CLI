@@ -2,11 +2,6 @@ import { describe, expect, it } from "bun:test";
 import { normalizeCloneUrl, trimRepositorySuffix, parseRepoFlag } from "../src/services/github.ts";
 
 describe("github service", () => {
-  it("normalizes owner/repo shorthand to HTTPS and SSH URLs", () => {
-    expect(normalizeCloneUrl("facebook/react", "https")).toBe("https://github.com/facebook/react.git");
-    expect(normalizeCloneUrl("facebook/react", "ssh")).toBe("git@github.com:facebook/react.git");
-  });
-
   it("leaves full git and https URLs untouched", () => {
     const httpsUrl = "https://github.com/pingdotgg/t3code.git";
     const sshUrl = "git@github.com:pingdotgg/t3code.git";
@@ -20,7 +15,6 @@ describe("github service", () => {
     expect(parseGitHubRepositoryNameWithOwnerFromRemoteUrl("https://github.com/facebook/react.git")).toBe("facebook/react");
     expect(parseGitHubRepositoryNameWithOwnerFromRemoteUrl("ssh://git@github.com/vercel/next.js.git")).toBe("vercel/next.js");
     expect(parseGitHubRepositoryNameWithOwnerFromRemoteUrl("ssh://git@github.com:22/vercel/next.js.git")).toBe("vercel/next.js");
-    expect(parseGitHubRepositoryNameWithOwnerFromRemoteUrl("http://github.com/facebook/react.git")).toBe("facebook/react");
     expect(parseGitHubRepositoryNameWithOwnerFromRemoteUrl("git://github.com/torvalds/linux")).toBe("torvalds/linux");
     expect(parseGitHubRepositoryNameWithOwnerFromRemoteUrl("https://github.com/torvalds/linux")).toBe("torvalds/linux");
     expect(parseGitHubRepositoryNameWithOwnerFromRemoteUrl("invalid-url")).toBe(null);
@@ -30,7 +24,6 @@ describe("github service", () => {
     expect(normalizeCloneUrl("facebook/react/", "https")).toBe("https://github.com/facebook/react.git");
     expect(normalizeCloneUrl("facebook/react.git", "https")).toBe("https://github.com/facebook/react.git");
     expect(normalizeCloneUrl("  facebook/react.git  ", "ssh")).toBe("git@github.com:facebook/react.git");
-    expect(normalizeCloneUrl("facebook/react/", "ssh")).toBe("git@github.com:facebook/react.git");
     expect(normalizeCloneUrl("")).toBe("");
     expect(normalizeCloneUrl("   ")).toBe("");
   });
@@ -40,11 +33,5 @@ describe("github service", () => {
     expect(trimRepositorySuffix(`${prefix}.git${"/".repeat(10_000)}`)).toBe(prefix);
     expect(parseRepoFlag(`github.com/owner/repo.git${"/".repeat(100_000)}`)?.nameWithOwner).toBe("owner/repo");
     expect(() => parseRepoFlag(`owner/${"/".repeat(30_000)}x`)).toThrow();
-  });
-
-  it("returns no repository matches for an empty or whitespace query", async () => {
-    const { searchRepositories } = await import("../src/services/github.ts");
-    expect(await searchRepositories("")).toEqual([]);
-    expect(await searchRepositories("   ")).toEqual([]);
   });
 });

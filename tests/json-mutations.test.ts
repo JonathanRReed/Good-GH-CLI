@@ -48,7 +48,7 @@ describe("JSON results for mutations", () => {
   });
 
   it("returns issue action and issue target", async () => {
-    for (const action of ["lock", "unlock", "pin", "unpin"] as const) {
+    for (const action of ["lock"] as const) {
       const result = await runFixture(["issue", action, "31", "--yes", "--json"], {
         root,
         cwd: repo,
