@@ -11,7 +11,7 @@ The latest release is `0.7.0-beta.1`. For released binaries, checksums, PATH set
 
 Standalone binaries need Git 2.31+, plus `gh` for GitHub operations. They need neither Bun nor Node. Bare macOS binaries are ad-hoc signed; a signed, notarized DMG is a separate artifact. Check that release's receipts.
 
-Build this candidate from a checkout with Bun 1.4.4 (pinned in `.bun-version`):
+Build this candidate from a checkout with Bun 1.4.5 (pinned in `.bun-version`):
 
 ```bash
 bun install --frozen-lockfile
