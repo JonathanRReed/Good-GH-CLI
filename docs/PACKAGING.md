@@ -55,7 +55,7 @@ The script promotes a manually maintained Unreleased section; CI uses native
 
 ## Build
 
-Build dependencies: Bun 1.4.4, Git, and the dependencies pinned in `bun.lock`.
+Build dependencies: Bun 1.4.5, Git, and the dependencies pinned in `bun.lock`.
 Use `bun install --frozen-lockfile`; the two runtime dependencies are commander
 and picocolors. CI also installs the packed package under Node 22.
 
@@ -94,7 +94,7 @@ v0.6 rule below.
 Phase 4A measured `dist/ggh.js` at 791,604 bytes before cuts, 739,130 after cuts,
 and 649,337 after packing the agent reference and sharing CI/review response
 validators. Measurements use `bun run build`, with Bun 1.4.4-canary.1 on macOS
-arm64. CI is pinned to stable Bun 1.4.4; the existing budget is unchanged.
+arm64. CI is pinned to stable Bun 1.4.5; the existing budget is unchanged.
 The CI limit is **714,271 bytes**, the final measurement plus 10%, rounded up.
 
 The 600,000-byte limit predates the v0.6 additions. Removing another 49,337 bytes

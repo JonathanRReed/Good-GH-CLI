@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 const root = join(import.meta.dir, "..");
-const bunVersion = "1.4.4";
+const bunVersion = "1.4.5";
 type Workflow = {
   env?: Record<string, string>;
   jobs: Record<string, { steps?: { uses?: string; with?: Record<string, string> }[] }>;
