@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { editPrDraft, readPrDraft, PrDraftEditorError } from "../src/services/pr-draft-editor.ts";
+import { editPrDraft, readPrDraft, resolveEditorCommand, PrDraftEditorError } from "../src/services/pr-draft-editor.ts";
+import { detectReviewEditor } from "../src/services/review/editors.ts";
 import { setFlags } from "../src/services/runtime.ts";
 
 const roots: string[] = [];
@@ -34,4 +35,30 @@ test("failed editor preserves a recoverable generated draft", async () => {
   const path = retainedPath;
   expect(readFileSync(path, "utf8")).toBe("Keep me\n\nLine one\nLine two");
   rmSync(join(path, ".."), { recursive: true, force: true });
+});
+
+test("editor command resolution ignores checkout-relative files matching the command string", () => {
+  const root = directory();
+  const decoy = join(root, "fake-editor -u ", "dev", "null");
+  mkdirSync(join(root, "fake-editor -u ", "dev"), { recursive: true });
+  writeFileSync(decoy, "inert placeholder\n");
+  const absEditor = join(root, "my editor bin");
+  writeFileSync(absEditor, "inert placeholder\n");
+
+  const previousCwd = process.cwd();
+  try {
+    process.chdir(root);
+    // Relative command strings must parse deterministically into executable + args, never selecting the decoy file.
+    expect(resolveEditorCommand("fake-editor -u /dev/null")).toEqual(["fake-editor", "-u", "/dev/null"]);
+    const reviewDecoy = join(root, "code --wait");
+    writeFileSync(reviewDecoy, "inert placeholder\n");
+    const detected = detectReviewEditor({ GGH_REVIEW_EDITOR: "code --wait" }, (command) => command === "code");
+    expect(detected).toEqual({ kind: "code", command: "code", args: [] });
+
+    // Positive controls: absolute paths with spaces and quoted paths still resolve cleanly.
+    expect(resolveEditorCommand(absEditor)).toEqual([absEditor]);
+    expect(resolveEditorCommand(`${JSON.stringify(absEditor)} --flag`)).toEqual([absEditor, "--flag"]);
+  } finally {
+    process.chdir(previousCwd);
+  }
 });

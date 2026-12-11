@@ -141,10 +141,14 @@ export function assertWindowsPrivateDirectory(path: string, create = true, refre
   if (verified) audited.set(root, verified);
 }
 
+export function privateTemporaryRoot(): string {
+  return join(tmpdir(), "good-gh-private");
+}
+
 /** Content-bearing temporary files inherit a private root on every platform. */
 export function privateTemporaryDirectory(prefix: string): string {
   if (!/^[a-z0-9-]+$/i.test(prefix)) throw new Error("Invalid private temporary directory prefix.");
-  const root = join(tmpdir(), "good-gh-private");
+  const root = privateTemporaryRoot();
   assertWindowsPrivateDirectory(root);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const info = lstatSync(root);

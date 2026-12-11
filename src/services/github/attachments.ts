@@ -7,8 +7,8 @@ import { CapabilityError } from "../dependency-compatibility.ts";
  * {"url":"https://..."}. It is considered only for verified public targets.
  */
 
-import { closeSync, openSync, readSync, statSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, statSync, type Stats } from "node:fs";
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { getConfig } from "../config.ts";
 import { getActiveHost, ghGlobal, parseRepoFlag } from "./client.ts";
 import { run } from "../../utils/exec.ts";
@@ -329,23 +329,84 @@ export function appendFallbackMarkdown(body: string, uploads: Array<{ file: Atta
   return [body.trimEnd(), ...markdown].filter(Boolean).join("\n\n");
 }
 
-export function readAttachmentBodyFile(path: string, cwd = process.cwd()): string {
-  if (path === "-") return readBoundedUtf8(0, BODY_FILE_MAX_BYTES, "standard input");
-  const resolvedPath = resolve(cwd, path);
-  let info;
-  try {
-    info = statSync(resolvedPath);
-  } catch {
-    throw new Error(`Body file does not exist: ${path}`);
+function isDarwinRootAlias(path: string): boolean {
+  return process.platform === "darwin" && (path === "/tmp" || path === "/var" || path === "/etc");
+}
+
+function isWithinDirectory(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate);
+  return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+}
+
+function assertBodyPathNoSymlinks(inputPath: string, cwd: string): { resolvedPath: string; canonicalPath: string; info: Stats } {
+  const absCwd = resolve(cwd);
+  let realCwd = absCwd;
+  try { realCwd = realpathSync.native(absCwd); } catch { /* keep unresolved cwd */ }
+
+  if (!isAbsolute(inputPath)) {
+    let cursor = realCwd;
+    const rawSegments = inputPath.split(/[\\/]+/).filter(Boolean);
+    for (const [index, segment] of rawSegments.entries()) {
+      if (segment === ".") continue;
+      if (segment === "..") { cursor = dirname(cursor); continue; }
+      cursor = join(cursor, segment);
+      const entry = lstatSync(cursor, { throwIfNoEntry: false });
+      if (!entry) throw new Error(`Body file does not exist: ${inputPath}`);
+      if (entry.isSymbolicLink()) {
+        throw new Error(index === rawSegments.length - 1
+          ? `Body file must be a regular file, not a symlink: ${inputPath}`
+          : `Body file cannot traverse a symlinked parent directory: ${inputPath}`);
+      }
+    }
   }
-  if (!info.isFile()) throw new Error(`Body file must be a regular file: ${path}`);
+
+  const resolvedPath = resolve(absCwd, inputPath);
+  const startBase = isWithinDirectory(absCwd, resolvedPath) ? absCwd
+    : isWithinDirectory(realCwd, resolvedPath) ? realCwd
+      : parse(resolvedPath).root;
+  const relSegments = relative(startBase, resolvedPath).split(/[\\/]+/).filter(Boolean);
+  let current = startBase;
+  for (const [index, segment] of relSegments.entries()) {
+    current = join(current, segment);
+    if (isDarwinRootAlias(current)) continue;
+    const entry = lstatSync(current, { throwIfNoEntry: false });
+    if (!entry) throw new Error(`Body file does not exist: ${inputPath}`);
+    if (entry.isSymbolicLink()) {
+      throw new Error(index === relSegments.length - 1
+        ? `Body file must be a regular file, not a symlink: ${inputPath}`
+        : `Body file cannot traverse a symlinked parent directory: ${inputPath}`);
+    }
+    if (index < relSegments.length - 1 && !entry.isDirectory()) {
+      throw new Error(`Body file does not exist: ${inputPath}`);
+    }
+  }
+
+  const info = lstatSync(resolvedPath, { throwIfNoEntry: false });
+  if (!info) throw new Error(`Body file does not exist: ${inputPath}`);
+  if (info.isSymbolicLink()) throw new Error(`Body file must be a regular file, not a symlink: ${inputPath}`);
+  if (!info.isFile()) throw new Error(`Body file must be a regular file: ${inputPath}`);
+  const canonicalPath = realpathSync.native(resolvedPath);
+  return { resolvedPath, canonicalPath, info };
+}
+
+export function readAttachmentBodySource(path: string, cwd = process.cwd()): { body: string; source: string } {
+  if (path === "-") return { body: readBoundedUtf8(0, BODY_FILE_MAX_BYTES, "standard input"), source: "stdin" };
+  const { canonicalPath, info } = assertBodyPathNoSymlinks(path, cwd);
   if (info.size > BODY_FILE_MAX_BYTES) throw new Error(`Body file must be no larger than 1 MiB: ${path}`);
-  const descriptor = openSync(resolvedPath, "r");
+  const descriptor = openSync(canonicalPath, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
   try {
-    return readBoundedUtf8(descriptor, BODY_FILE_MAX_BYTES, path);
+    const fdInfo = fstatSync(descriptor);
+    if (!fdInfo.isFile()) throw new Error(`Body file must be a regular file: ${path}`);
+    if (fdInfo.dev !== info.dev || fdInfo.ino !== info.ino) throw new Error(`Body file changed while reading: ${path}`);
+    if (fdInfo.size > BODY_FILE_MAX_BYTES) throw new Error(`Body file must be no larger than 1 MiB: ${path}`);
+    return { body: readBoundedUtf8(descriptor, BODY_FILE_MAX_BYTES, path), source: canonicalPath };
   } finally {
     closeSync(descriptor);
   }
+}
+
+export function readAttachmentBodyFile(path: string, cwd = process.cwd()): string {
+  return readAttachmentBodySource(path, cwd).body;
 }
 
 function readBoundedUtf8(descriptor: number, maxBytes: number, source: string): string {

@@ -14,7 +14,7 @@ import { data, fail, failFromGitHub, jsonOut, p } from "../utils/ui.ts";
 export function registerReviewCommand(program: Command): void {
   program.command("review <pr>")
     .description("Inspect a PR in a safe checkout. Local marks are never GitHub approvals.")
-    .option("--editor", "Open a GUI editor, detected by default when available")
+    .option("--editor", "Open materialized diffs in an isolated GUI editor")
     .option("--pager", "Review in tuicr, delta, or the terminal")
     .option("--since <revision>", "Show changes since last local mark or a full commit SHA")
     .option("--mark", "Record the current head as locally inspected, never a GitHub approval")
@@ -29,7 +29,7 @@ export function registerReviewCommand(program: Command): void {
       if (!(await requireGitRepo()) || !(await requireAuth())) return;
       try {
         const dataOnly = getFlags().json || getFlags().agent;
-        const editor = !dataOnly && !options.pager ? detectReviewEditor() : undefined;
+        const editor = !dataOnly && options.editor ? detectReviewEditor() : undefined;
         if (!dataOnly && options.editor && !editor) throw new Error("No supported GUI editor found. Set GGH_REVIEW_EDITOR or use --pager.");
         const snapshot = await resolveReview(number);
         const { result, from, files } = await prepareReview({ snapshot, since: options.since, mark: options.mark });

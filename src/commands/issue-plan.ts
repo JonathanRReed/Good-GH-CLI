@@ -6,12 +6,12 @@ import {
   getCurrentRepositoryNameWithOwner,
   IssuePlanTargetError,
   parseRepoFlag,
-  readAttachmentBodyFile,
   readIssuePlan,
   requireAuth,
   saveIssuePlan,
   type IssueArtifact,
 } from "../services/github.ts";
+import { readAttachmentBodySource } from "../services/github/attachments.ts";
 import { assertPublicationApproval, digest, issuePlanSnapshot, PublicationApprovalError } from "../services/publication-approval.ts";
 import { dryRun } from "../utils/flags.ts";
 import { parsePositiveSafeInteger } from "../utils/numeric-target.ts";
@@ -64,8 +64,9 @@ async function saveIssuePlanCommand(issue: number, file: string | undefined, nam
     return;
   }
   let body: string;
+  let source: string;
   try {
-    body = readAttachmentBodyFile(file);
+    ({ body, source } = readAttachmentBodySource(file));
   } catch (err) {
     fail(err instanceof Error ? err.message : String(err), { code: "invalid_arguments" });
     return;
@@ -84,15 +85,15 @@ async function saveIssuePlanCommand(issue: number, file: string | undefined, nam
   const content = { sha256: digest(body), bytes: Buffer.byteLength(body) };
   const snapshotId = issuePlanSnapshot({
     host, repo, issue, name, action, artifactNumber: existing?.number ?? null,
-    currentSha256: existing ? digest(existing.body) : null, contentSha256: content.sha256,
+    currentSha256: existing ? digest(existing.body) : null, contentSha256: content.sha256, source,
   });
   assertPublicationApproval(options.approvePlan, snapshotId);
   const summary = {
-    snapshotId, target: `${host}/${repo}#${issue}`, repo, host, issue, name, action,
+    snapshotId, target: `${host}/${repo}#${issue}`, repo, host, issue, name, action, source,
     artifact: existing ? { number: existing.number, url: existing.url } : null, content,
   };
   const verb = action === "create" ? "Create" : action === "edit" ? "Save a new version of" : "Keep";
-  p.note(`${host}/${repo} issue #${issue}\n${verb} plan "${name}"${existing ? ` (artifact #${existing.number})` : ""}\n${content.bytes} bytes · sha256 ${content.sha256.slice(0, 12)}`, "Issue plan");
+  p.note(`${host}/${repo} issue #${issue}\n${verb} plan "${name}"${existing ? ` (artifact #${existing.number})` : ""}\nSource: ${source}\n${content.bytes} bytes · sha256 ${content.sha256.slice(0, 12)}`, "Issue plan");
 
   if (dryRun(action === "no_op" ? `leave plan "${name}" on issue #${issue} unchanged` : `${verb.toLowerCase()} plan "${name}" on issue #${issue}`)) {
     jsonOut({ status: "planned", ...summary });

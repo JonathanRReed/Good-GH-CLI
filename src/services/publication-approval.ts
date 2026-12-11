@@ -59,12 +59,13 @@ export interface IssuePlanSnapshotInput {
   artifactNumber: number | null;
   currentSha256: string | null;
   contentSha256: string;
+  source?: string;
 }
 
 /** Binds approval to the target, the current version, and the new content. */
 export function issuePlanSnapshot(input: IssuePlanSnapshotInput): string {
-  const { host, repo, issue, name, action, artifactNumber, currentSha256, contentSha256 } = input;
-  return digest(JSON.stringify({ kind: "issue-plan", host, repo, issue, name, action, artifactNumber, currentSha256, contentSha256 }));
+  const { host, repo, issue, name, action, artifactNumber, currentSha256, contentSha256, source } = input;
+  return digest(JSON.stringify({ kind: "issue-plan", host, repo, issue, name, action, artifactNumber, currentSha256, contentSha256, ...(source !== undefined ? { source } : {}) }));
 }
 
 export class PublicationApprovalError extends Error {

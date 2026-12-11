@@ -1,7 +1,7 @@
 export { clone } from "./git/clone.ts";
 import { run } from "../utils/exec.ts";
-import { closeSync, existsSync, openSync, readFileSync, readdirSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync, unlinkSync } from "node:fs";
+import { isAbsolute, join, relative } from "node:path";
 import type { ChangedFile } from "../utils/diff.ts";
 
 
@@ -140,21 +140,77 @@ export async function renameBranch(
 }
 
 
+const MAX_PR_TEMPLATE_BYTES = 1024 * 1024;
+
+function isInsideDirectory(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate);
+  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+}
+
+function resolveSafeRepoDirectory(repoRoot: string, segments: readonly string[]): string | null {
+  try {
+    const realRoot = realpathSync.native(repoRoot);
+    let current = realRoot;
+    for (const segment of segments) {
+      current = join(current, segment);
+      const info = lstatSync(current);
+      if (info.isSymbolicLink() || !info.isDirectory()) return null;
+    }
+    const realDir = realpathSync.native(current);
+    return isInsideDirectory(realRoot, realDir) ? realDir : null;
+  } catch {
+    return null;
+  }
+}
+
+function readSafeRepoTemplate(repoRoot: string, segments: readonly string[]): { path: string; content: string } | null {
+  if (!segments.length) return null;
+  let fd: number | undefined;
+  try {
+    const realRoot = realpathSync.native(repoRoot);
+    let current = realRoot;
+    for (let i = 0; i < segments.length - 1; i++) {
+      const segment = segments[i];
+      if (!segment) return null;
+      current = join(current, segment);
+      const dirInfo = lstatSync(current);
+      if (dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) return null;
+    }
+    const leaf = segments[segments.length - 1];
+    if (!leaf) return null;
+    const filePath = join(current, leaf);
+    const fileInfo = lstatSync(filePath);
+    if (fileInfo.isSymbolicLink() || !fileInfo.isFile() || fileInfo.size > MAX_PR_TEMPLATE_BYTES) return null;
+    const realFile = realpathSync.native(filePath);
+    if (!isInsideDirectory(realRoot, realFile)) return null;
+    const flags = fsConstants.O_RDONLY | (typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0);
+    fd = openSync(filePath, flags);
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.size > MAX_PR_TEMPLATE_BYTES) return null;
+    return { path: join(repoRoot, ...segments), content: readFileSync(fd, "utf-8") };
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) {
+      try { closeSync(fd); } catch { /* ignore */ }
+    }
+  }
+}
+
 export async function findPrTemplate(cwd = process.cwd()): Promise<string | null> {
   try {
     const repoRoot = await getRepoRoot(cwd);
-    const candidates = [
-      join(repoRoot, ".github", "pull_request_template.md"),
-      join(repoRoot, ".github", "PULL_REQUEST_TEMPLATE.md"),
-      join(repoRoot, "pull_request_template.md"),
-      join(repoRoot, "PULL_REQUEST_TEMPLATE.md"),
-      join(repoRoot, ".github", "PULL_REQUEST_TEMPLATE", "pull_request_template.md"),
+    const candidates: ReadonlyArray<readonly string[]> = [
+      [".github", "pull_request_template.md"],
+      [".github", "PULL_REQUEST_TEMPLATE.md"],
+      ["pull_request_template.md"],
+      ["PULL_REQUEST_TEMPLATE.md"],
+      [".github", "PULL_REQUEST_TEMPLATE", "pull_request_template.md"],
     ];
 
-    for (const c of candidates) {
-      if (existsSync(c)) {
-        return readFileSync(c, "utf-8");
-      }
+    for (const segments of candidates) {
+      const loaded = readSafeRepoTemplate(repoRoot, segments);
+      if (loaded) return loaded.content;
     }
   } catch {
     // Best-effort
@@ -174,16 +230,15 @@ export async function listPrTemplates(cwd = process.cwd()): Promise<Array<{ name
     const results: Array<{ name: string; path: string; content: string }> = [];
     const seen = new Set<string>();
 
-    const multiDir = join(repoRoot, ".github", "PULL_REQUEST_TEMPLATE");
-    if (existsSync(multiDir)) {
+    const multiDir = resolveSafeRepoDirectory(repoRoot, [".github", "PULL_REQUEST_TEMPLATE"]);
+    if (multiDir) {
       try {
         const entries = readdirSync(multiDir).filter((f) => f.toLowerCase().endsWith(".md"));
         for (const f of entries) {
-          const p = join(multiDir, f);
-          const name = f.replace(/\.md$/i, "");
-          if (!seen.has(p)) {
-            seen.add(p);
-            results.push({ name, path: p, content: readFileSync(p, "utf-8") });
+          const loaded = readSafeRepoTemplate(repoRoot, [".github", "PULL_REQUEST_TEMPLATE", f]);
+          if (loaded && !seen.has(loaded.path)) {
+            seen.add(loaded.path);
+            results.push({ name: f.replace(/\.md$/i, ""), path: loaded.path, content: loaded.content });
           }
         }
       } catch {
@@ -191,16 +246,17 @@ export async function listPrTemplates(cwd = process.cwd()): Promise<Array<{ name
       }
     }
 
-    const singleCandidates = [
-      { name: "default", path: join(repoRoot, ".github", "pull_request_template.md") },
-      { name: "default", path: join(repoRoot, ".github", "PULL_REQUEST_TEMPLATE.md") },
-      { name: "default", path: join(repoRoot, "pull_request_template.md") },
-      { name: "default", path: join(repoRoot, "PULL_REQUEST_TEMPLATE.md") },
+    const singleCandidates: ReadonlyArray<{ name: string; segments: readonly string[] }> = [
+      { name: "default", segments: [".github", "pull_request_template.md"] },
+      { name: "default", segments: [".github", "PULL_REQUEST_TEMPLATE.md"] },
+      { name: "default", segments: ["pull_request_template.md"] },
+      { name: "default", segments: ["PULL_REQUEST_TEMPLATE.md"] },
     ];
     for (const c of singleCandidates) {
-      if (existsSync(c.path) && !seen.has(c.path)) {
-        seen.add(c.path);
-        results.push({ name: c.name, path: c.path, content: readFileSync(c.path, "utf-8") });
+      const loaded = readSafeRepoTemplate(repoRoot, c.segments);
+      if (loaded && !seen.has(loaded.path)) {
+        seen.add(loaded.path);
+        results.push({ name: c.name, path: loaded.path, content: loaded.content });
         break; // only one "default"
       }
     }
