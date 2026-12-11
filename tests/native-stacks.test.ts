@@ -104,6 +104,57 @@ describe("stacked merges", () => {
     ] });
     expect(result.exitCode, result.stderr).toBe(0);
     expect(result.stderr).toContain("also merges #41 in one atomic step");
+    expect(result.stderr).toContain("atomically pins only #42's head SHA");
+    expect(result.calls.some(call => call.includes("PUT"))).toBe(false);
+  });
+
+  it("refuses stacked merges when a lower PR head is missing a full SHA or target SHA disagrees", async () => {
+    const missingLowerSha = {
+      prefix: [...stackApi, "repos/fixture/repo/stacks?pull_request=42"],
+      stdout: JSON.stringify([rawStack(5, [[41, "", null], [42, head, null]])]),
+    };
+    const missingResult = await runFixture(["pr", "merge", "42", "--squash", "--yes", "--json"], { root, cwd: repo, responses: [
+      { prefix: ["pr", "view", "42"], stdout: JSON.stringify(detail) }, missingLowerSha,
+    ] });
+    expect(missingResult.exitCode).not.toBe(0);
+    expect(missingResult.stderr).toContain("missing pinned head SHAs");
+    expect(missingResult.calls.some(call => call.includes("PUT"))).toBe(false);
+
+    const mismatchedTarget = {
+      prefix: [...stackApi, "repos/fixture/repo/stacks?pull_request=42"],
+      stdout: JSON.stringify([rawStack(5, [[41, sha("b"), null], [42, sha("f"), null]])]),
+    };
+    const mismatchResult = await runFixture(["pr", "merge", "42", "--squash", "--yes", "--json"], { root, cwd: repo, responses: [
+      { prefix: ["pr", "view", "42"], stdout: JSON.stringify(detail) }, mismatchedTarget,
+    ] });
+    expect(mismatchResult.exitCode).not.toBe(0);
+    expect(mismatchResult.stderr).toContain("does not match");
+    expect(mismatchResult.calls.some(call => call.includes("PUT"))).toBe(false);
+  });
+
+  it("aborts stacked merge when a lower PR head changes between preview and recheck", async () => {
+    const firstLookup = JSON.stringify([rawStack(5, [[41, sha("b"), null], [42, head, null]])]);
+    const secondLookup = JSON.stringify([rawStack(5, [[41, sha("e"), null], [42, head, null]])]);
+    const result = await runFixture([], {
+      root,
+      cwd: repo,
+      responses: [{ prefix: ["pr", "view", "42"], stdout: JSON.stringify(detail) }],
+      invoke: `
+        const originalSpawn = Bun.spawn;
+        let lookups = 0;
+        Bun.spawn = (argv, options) => {
+          if (argv[0] === "gh" && argv.includes("repos/fixture/repo/stacks?pull_request=42")) {
+            const body = lookups++ === 0 ? ${JSON.stringify(firstLookup)} : ${JSON.stringify(secondLookup)};
+            return { pid: 0, stdout: new Blob([body]).stream(), stderr: new Blob([]).stream(), exited: Promise.resolve(0), kill() {}, stdin: null };
+          }
+          return originalSpawn(argv, options);
+        };
+        const { runCli } = await import(${JSON.stringify(new URL("../src/index.ts", import.meta.url).href)});
+        await runCli(["bun", "ggh", "pr", "merge", "42", "--squash", "--yes", "--json"]);
+      `,
+    });
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr).toContain("changed after the preview");
     expect(result.calls.some(call => call.includes("PUT"))).toBe(false);
   });
 

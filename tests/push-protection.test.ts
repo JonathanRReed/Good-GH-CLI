@@ -108,6 +108,63 @@ describe("push protection parsing", () => {
     expect(details?.findings).toEqual([{ secretType: "Token Type", commit: sha }]);
     expect(details?.remoteLines.join("\n")).not.toContain("\u001b");
   });
+
+  test("parses long hyphenated and high-line-count remote rejections in linear time", () => {
+    const longDashLine = `${"-".repeat(10_000)}!`;
+    const manyLines = [
+      "- Push cannot contain secrets",
+      longDashLine,
+      ...Array.from({ length: 400 }, (_, index) => `extra remote line ${index}`),
+    ].join("\n");
+    const stderr = asRemote(manyLines);
+    const start = performance.now();
+    expect(isPushProtectionRejection(stderr)).toBe(true);
+    const details = parsePushProtection(stderr);
+    const elapsedMs = performance.now() - start;
+    expect(elapsedMs).toBeLessThan(500);
+    expect(details).toBeDefined();
+    expect(details?.findings).toEqual([]);
+    expect(details?.remoteLines.length).toBeLessThanOrEqual(200);
+    expect(details?.remoteLines.every((line) => line.length <= 4096)).toBe(true);
+  });
+
+  test("preserves later push-protection signals, findings, and bypass URLs after verbose progress output", () => {
+    const localProgress = Array.from({ length: 4500 }, (_, i) => `Writing objects: ${i % 100}% (${i}/4500)`).join("\r");
+    const remoteProgress = Array.from({ length: 260 }, (_, i) => `remote: Resolving deltas: ${i % 100}% (${i}/260)`).join("\r");
+    const extraMiddle = Array.from({ length: 220 }, (_, i) => `remote: info line ${i}`).join("\n");
+    const lateUrl = "https://github.com/fixture/project/security/secret-scanning/unblock-secret/LateSyntheticOnly";
+    const stderr = [
+      localProgress,
+      remoteProgress,
+      asRemote(gh013(sha)),
+      extraMiddle,
+      asRemote([
+        "      —— Late Synthetic Token ————————————————————————",
+        "       locations:",
+        `         - commit: ${sha}`,
+        "           path: late/secret.env:99",
+        "       (?) follow this URL to allow the secret.",
+        `       ${lateUrl}`,
+      ].join("\n")),
+    ].join("\n");
+
+    const start = performance.now();
+    expect(isPushProtectionRejection(stderr)).toBe(true);
+    const details = parsePushProtection(stderr);
+    const elapsedMs = performance.now() - start;
+
+    expect(elapsedMs).toBeLessThan(500);
+    expect(details).toBeDefined();
+    expect(details?.findings).toEqual([
+      { secretType: "GitHub Personal Access Token", commit: sha, path: "config/settings.env", line: 4 },
+      { secretType: "Generic Password (AI detected)", commit: sha, path: "notes/setup.md", line: 12 },
+      { secretType: "Late Synthetic Token", commit: sha, path: "late/secret.env", line: 99 },
+    ]);
+    expect(details?.bypassUrls).toEqual([UNBLOCK_URL, lateUrl]);
+    expect(details?.remoteLines.length).toBeLessThanOrEqual(200);
+    expect(details?.remoteLines.some((line) => line.includes("GH013"))).toBe(true);
+    expect(details?.remoteLines.some((line) => line.includes("Push cannot contain secrets"))).toBe(true);
+  });
 });
 
 describe("push protection agent contract", () => {

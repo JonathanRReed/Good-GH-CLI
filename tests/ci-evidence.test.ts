@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { capCiEvidenceOutput, extractEvidence, needsFullJobLog, type BoundedCiEvidence } from "../src/services/ci-evidence.ts";
+import { filterNativeLog } from "../bench/agent/native.ts";
 import { replayCli, type ReplayResponse } from "../bench/agent/replay.ts";
 import { rmSync } from "node:fs";
 import { fixtureRoot, runFixture, type FixtureResponse } from "./cli-fixture.ts";
@@ -317,5 +318,62 @@ describe("ci why walkthrough regressions", () => {
   test("caps CI evidence with a parameterized renderer and error limit name", () => {
     const sample: BoundedCiEvidence = { runs: [], failures: [], unavailable: [] };
     expect(() => capCiEvidenceOutput(sample, 4, () => "0123456789", "--max-output-bytes")).toThrow("Target identity exceeds --max-output-bytes.");
+  });
+
+  test("truncates large multi-failure CI evidence in sub-linear serializations without stalling", () => {
+    const failures = Array.from({ length: 256 }, (_, f) => {
+      const evidence = Array.from({ length: 100 }, (_, l) => ({ line: l + 1, text: `Error: job-${f} failure-${l}` }));
+      const bytesShown = evidence.reduce((sum, item) => sum + Buffer.byteLength(item.text), 0);
+      return {
+        annotations: [],
+        evidence,
+        truncated: { bytesTotal: bytesShown, bytesShown },
+        jobs: [{ job: `job-${f}` }],
+      };
+    });
+    const sample: BoundedCiEvidence = { runs: [{ id: 1 }], failures, unavailable: [] };
+    let serializeCalls = 0;
+    const start = performance.now();
+    capCiEvidenceOutput(sample, 16384, (value) => {
+      serializeCalls++;
+      return JSON.stringify(value);
+    });
+    const elapsedMs = performance.now() - start;
+    expect(Buffer.byteLength(JSON.stringify(sample))).toBeLessThanOrEqual(16384);
+    expect(serializeCalls).toBeLessThanOrEqual(40);
+    expect(elapsedMs).toBeLessThan(1000);
+    expect(sample.outputTruncated?.evidenceLines).toBeGreaterThan(20_000);
+    expect(sample.outputTruncated?.failures).toBeGreaterThan(0);
+
+    // Positive control: small evidence under budget stays unmodified.
+    const small: BoundedCiEvidence = {
+      runs: [{ id: 1 }],
+      failures: [{ annotations: [], evidence: [{ line: 1, text: "Error: single" }], truncated: { bytesTotal: 13, bytesShown: 13 } }],
+      unavailable: [],
+    };
+    capCiEvidenceOutput(small, 16384);
+    expect(small.outputTruncated).toBeUndefined();
+    expect(small.failures[0]?.evidence).toHaveLength(1);
+  });
+
+  test("handles long alphanumeric and repeated-keyword log lines in linear time", () => {
+    const longLine = "a".repeat(40_000);
+    const fiftyLongLines = Array.from({ length: 50 }, () => longLine).join("\n");
+    const repeatedKeywords = `${"at ".repeat(10_000)}\n${"see ".repeat(10_000)}\n`;
+
+    const start = performance.now();
+    expect(needsFullJobLog(fiftyLongLines)).toBe(true);
+    expect(extractEvidence(fiftyLongLines, 0, 2).evidence).toEqual([]);
+    expect(extractEvidence(fiftyLongLines, 6144, 2).evidence).toEqual([]);
+    expect(needsFullJobLog(repeatedKeywords)).toBe(true);
+    expect(filterNativeLog("a".repeat(65_536))).toEqual([]);
+    const elapsedMs = performance.now() - start;
+    expect(elapsedMs).toBeLessThan(1000);
+
+    // Positive controls: concrete error patterns still match in both extractEvidence and filterNativeLog.
+    const concrete = "setup\nTypeError: invalid input\n    at run (src/app.ts:12:4)\n";
+    expect(extractEvidence(concrete, 1024, 1).evidence.map((line) => line.text)).toContain("TypeError: invalid input");
+    expect(filterNativeLog(concrete).map((line) => line.text)).toContain("TypeError: invalid input");
+    expect(needsFullJobLog("see the build step for details\n".repeat(10))).toBe(true);
   });
 });

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readProjectStatusCache, writeProjectStatusCache, projectStatusPath } from "../src/services/projects/status-cache.ts";
+import { parseCommits } from "../src/services/projects/status.ts";
 import type { CloneStatus, FieldState } from "../src/services/projects/types.ts";
 import { fixtureRoot, runFixture } from "./cli-fixture.ts";
 import { run } from "../src/utils/exec.ts";
@@ -41,6 +42,34 @@ it("ignores malformed snapshots and refuses symlinks or shared files", async () 
     await expect(writeProjectStatusCache("scope", [], root)).rejects.toThrow("Unsafe project status cache");
     expect(readFileSync(target, "utf8")).toBe("private");
   }
+});
+
+it("bounds oversized commit subjects and recovers from oversized cache files", async () => {
+  const hugeSubject = "\u0001".repeat(100_000);
+  const parsed = parseCommits(`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\x002026-10-22T00:00:00Z\x00${hugeSubject}\n`);
+  expect(parsed).toHaveLength(1);
+  expect(parsed[0]?.subject.length).toBeLessThanOrEqual(1024);
+
+  const config = join(root, "bounded-config");
+  const oversizedStatus: CloneStatus = {
+    ...fixture(),
+    newestStash: ok(hugeSubject),
+    lastCommit: ok({ oid: "a".repeat(40), committedAt: "2026-10-22T00:00:00.000Z", subject: hugeSubject }),
+  };
+  await writeProjectStatusCache("scope", [oversizedStatus], config);
+  const file = projectStatusPath(config);
+  expect(statSync(file).size).toBeLessThan(16 * 1024);
+  const readBack = readProjectStatusCache("scope", config);
+  expect(readBack?.statuses).toHaveLength(1);
+  expect(readBack?.statuses[0]?.lastCommit.state === "ok" && readBack.statuses[0].lastCommit.value?.subject.length).toBeLessThanOrEqual(1024);
+
+  // A pre-existing oversized private cache file must be treated as a cache miss and replaced on refresh.
+  truncateSync(file, 33 * 1024 * 1024);
+  expect(readProjectStatusCache("scope", config)).toBeNull();
+  await writeProjectStatusCache("scope", [fixture()], config);
+  const recovered = readProjectStatusCache("scope", config);
+  expect(recovered?.statuses).toEqual([fixture()]);
+  expect(statSync(file).size).toBeLessThan(4096);
 });
 it("renders the cached table before any refresh probe, then replaces it with fresh status", async () => {
   const repo = join(root, "repo"); mkdirSync(repo);

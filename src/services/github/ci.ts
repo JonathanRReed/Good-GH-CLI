@@ -73,7 +73,7 @@ export async function listPendingWorkflowRuns(headSha: string, cwd = process.cwd
   }
 }
 
-export async function collectCiEvidence(options: { target?: string; run?: boolean; maxBytes: number; context: number }): Promise<CiEvidence> {
+export async function collectCiEvidence(options: { target?: string; run?: boolean; maxBytes: number; context: number; maxOutputBytes?: number }): Promise<CiEvidence> {
   const result: CiEvidence = { schemaVersion: 1, repository: "", headSha: "", runs: [], failures: [], unavailable: [] };
   const unavailable = (source: string, err: unknown, runId?: number, job?: string) => {
     result.unavailable.push({ source, reason: reason(err), ...(runId === undefined ? {} : { runId }), ...(job === undefined ? {} : { job }) });
@@ -170,6 +170,7 @@ export async function collectCiEvidence(options: { target?: string; run?: boolea
   }
 
   const groups = new Map<string, CiFailure>();
+  let retainedBaseBytes = 0;
   for (const run of runs) {
     const stale = run.headSha !== result.headSha;
     result.runs.push({ id: run.databaseId, url: run.url, workflow: run.workflowName, ...(run.event ? { event: run.event } : {}), conclusion: run.conclusion, sha: run.headSha, stale });
@@ -217,10 +218,19 @@ export async function collectCiEvidence(options: { target?: string; run?: boolea
         group.jobs?.push(member);
         continue;
       }
+      const shellBytes = Buffer.byteLength(JSON.stringify({ job: job.name, step, url: job.url, annotations: [], evidence: [], logSource, truncated: { bytesTotal: 0, bytesShown: 0 } }));
+      if (options.maxOutputBytes !== undefined && retainedBaseBytes > options.maxOutputBytes) {
+        result.outputTruncated ??= { bytesTotal: 0, maxBytes: options.maxOutputBytes, evidenceLines: 0, annotations: 0, jobs: 0, failures: 0, runs: 0, unavailable: 0 };
+        result.outputTruncated.failures += 1;
+        result.outputTruncated.jobs += 1;
+        result.outputTruncated.bytesTotal += shellBytes;
+        continue;
+      }
       const failure: CiFailure = { job: job.name, step, url: job.url, annotations: annotated.annotations,
         ...(annotated.truncated.bytesShown < annotated.truncated.bytesTotal ? { annotationsTruncated: annotated.truncated } : {}),
         ...extractEvidence(log, Math.max(0, options.maxBytes - annotated.truncated.bytesShown), options.context), logSource,
         jobs: [member] };
+      retainedBaseBytes += shellBytes;
       result.failures.push(failure);
       if (signature) groups.set(key, failure);
     }

@@ -265,7 +265,7 @@ function getTools(): McpTool[] {
         const context = typeof args.context === "number" ? args.context : CI_EVIDENCE_DEFAULTS.context;
         let result;
         try {
-          result = await collectCiEvidence({ target, run: args.run === true, maxBytes, context });
+          result = await collectCiEvidence({ target, run: args.run === true, maxBytes, context, maxOutputBytes });
         } catch (err) {
           throw classifyGitHubError(err, "CI evidence");
         }

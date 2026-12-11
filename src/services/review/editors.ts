@@ -1,10 +1,113 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { parseCommandArguments, quoteShellArgument } from "../../utils/command-args.ts";
 import { commandExists, run } from "../../utils/exec.ts";
-import { privateTemporaryDirectory } from "../private-storage.ts";
+import { privateTemporaryDirectory, privateTemporaryRoot } from "../private-storage.ts";
+
+export const REVIEW_EDITOR_PROFILE_PREFIX = "review-editor-";
+export const REVIEW_EDITOR_PROFILE_TTL_MS = 24 * 60 * 60 * 1000;
+
+function defaultIsPidAlive(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+function isEditorProfileLocked(dir: string, isPidAlive: (pid: number) => boolean): boolean {
+  const lockPath = join(dir, "SingletonLock");
+  let info;
+  try {
+    info = lstatSync(lockPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    return true;
+  }
+  if (!info.isSymbolicLink()) return true;
+  try {
+    const target = readlinkSync(lockPath);
+    const match = /-(\d+)$/.exec(target);
+    if (!match?.[1]) return true;
+    const pid = Number.parseInt(match[1], 10);
+    return isPidAlive(pid);
+  } catch {
+    return true;
+  }
+}
+
+function newestProfileMtimeMs(dir: string, dirMtimeMs: number): number {
+  let newest = dirMtimeMs;
+  try {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      try {
+        const child = lstatSync(join(dir, entry.name));
+        if (child.mtimeMs > newest) newest = child.mtimeMs;
+      } catch { /* ignore transient entry */ }
+    }
+  } catch { /* ignore unreadable directory */ }
+  return newest;
+}
+
+/**
+ * Removes stale isolated editor profiles (`review-editor-*`) once no longer active,
+ * while never touching temp diff directories (`review-*`).
+ */
+export function cleanupStaleReviewEditorProfiles(options: {
+  rootDir?: string;
+  maxAgeMs?: number;
+  nowMs?: number;
+  isPidAlive?: (pid: number) => boolean;
+} = {}): string[] {
+  const rootDir = options.rootDir ?? privateTemporaryRoot();
+  const maxAgeMs = options.maxAgeMs ?? REVIEW_EDITOR_PROFILE_TTL_MS;
+  const nowMs = options.nowMs ?? Date.now();
+  const isPidAlive = options.isPidAlive ?? defaultIsPidAlive;
+  let rootInfo;
+  try {
+    rootInfo = lstatSync(rootDir);
+  } catch {
+    return [];
+  }
+  if (
+    !rootInfo.isDirectory() ||
+    rootInfo.isSymbolicLink() ||
+    (process.platform !== "win32" && (rootInfo.mode & 0o077) !== 0) ||
+    (typeof process.getuid === "function" && rootInfo.uid !== process.getuid())
+  ) {
+    return [];
+  }
+  const removed: string[] = [];
+  for (const entry of readdirSync(rootDir, { withFileTypes: true })) {
+    if (!entry.name.startsWith(REVIEW_EDITOR_PROFILE_PREFIX)) continue;
+    const dir = join(rootDir, entry.name);
+    let info;
+    try {
+      info = lstatSync(dir);
+    } catch {
+      continue;
+    }
+    if (
+      !info.isDirectory() ||
+      info.isSymbolicLink() ||
+      (typeof process.getuid === "function" && info.uid !== process.getuid())
+    ) {
+      continue;
+    }
+    if (isEditorProfileLocked(dir, isPidAlive)) continue;
+    const newest = newestProfileMtimeMs(dir, info.mtimeMs);
+    if (nowMs - newest < maxAgeMs) continue;
+    try {
+      rmSync(dir, { recursive: true, force: true });
+      removed.push(dir);
+    } catch { /* Best-effort cleanup. */ }
+  }
+  return removed;
+}
 
 export interface ReviewEditor {
   kind: "code" | "cursor" | "zed" | "difftool";
@@ -14,8 +117,9 @@ export interface ReviewEditor {
 
 export function detectReviewEditor(env = process.env, available = commandExists): ReviewEditor | undefined {
   function parse(value: string | undefined, explicit = false): ReviewEditor | undefined {
-    if (!value?.trim()) return undefined;
-    const argv = existsSync(value) && statSync(value).isFile() ? [value] : parseCommandArguments(value);
+    const trimmed = value?.trim();
+    if (!trimmed) return undefined;
+    const argv = isAbsolute(trimmed) && existsSync(trimmed) && statSync(trimmed).isFile() ? [trimmed] : parseCommandArguments(trimmed);
     const [command, ...args] = argv;
     if (!command || !available(command)) {
       if (explicit) throw new Error("GGH_REVIEW_EDITOR is not executable.");
@@ -34,8 +138,26 @@ export function detectReviewEditor(env = process.env, available = commandExists)
   return undefined;
 }
 
-export function editorInvocation(editor: ReviewEditor, checkout: string, pairs: Array<[string, string]>, incremental: boolean): string[] {
-  if (editor.kind === "code" || editor.kind === "cursor") return [editor.command, ...editor.args, checkout];
+export function editorInvocation(
+  editor: ReviewEditor,
+  checkout: string,
+  pairs: Array<[string, string]>,
+  incremental: boolean,
+  isolatedDir?: string,
+): string[] {
+  if (editor.kind === "code" || editor.kind === "cursor") {
+    const first = pairs[0];
+    if (!first) return [];
+    return [
+      editor.command,
+      ...editor.args,
+      "--disable-extensions",
+      ...(isolatedDir ? ["--user-data-dir", isolatedDir] : []),
+      "--new-window",
+      "--diff",
+      ...first,
+    ];
+  }
   if (editor.kind === "zed") return [editor.command, ...editor.args, ...pairs.flatMap(pair => ["--diff", ...pair])];
   if (incremental && pairs.length === 0) return [];
   return [editor.command, ...editor.args, checkout];
@@ -84,24 +206,33 @@ export async function openReviewEditor(input: {
   editor: ReviewEditor; cwd: string; from: string; head: string; files: string[]; incremental: boolean;
 }): Promise<string | undefined> {
   const { editor, cwd, from, head, files, incremental } = input;
-  if (incremental && !files.length) return undefined;
-  if (editor.kind === "code" || editor.kind === "cursor") {
-    let hint: string | undefined;
-    try {
-      const extensions = await run(editor.command, [...editor.args, "--list-extensions"], { cwd, timeoutMs: 3_000 });
-      if (!extensions.stdout.toLowerCase().split(/\r?\n/).includes("github.vscode-pull-request-github")) hint = `Install GitHub Pull Requests in ${editor.kind} for PR diffs and comments.`;
-    } catch { /* An unavailable extension probe does not prove the extension is missing. */ }
-    await launchReviewGui(editorInvocation(editor, cwd, [], incremental), cwd);
-    if (incremental) {
-      const pairs = await materializeReviewPairs(cwd, from, head, files);
-      for (const pair of pairs) await launchReviewGui([editor.command, ...editor.args, "--diff", ...pair], cwd);
-    }
-    return hint;
-  }
   if (!files.length) return undefined;
+  if (editor.kind === "code" || editor.kind === "cursor") {
+    try { cleanupStaleReviewEditorProfiles(); } catch { /* Best-effort cleanup never blocks review launch. */ }
+    const pairs = await materializeReviewPairs(cwd, from, head, files);
+    if (!pairs.length) return undefined;
+    const isolatedDir = privateTemporaryDirectory(REVIEW_EDITOR_PROFILE_PREFIX);
+    let launched = 0;
+    try {
+      for (const [index, pair] of pairs.entries()) {
+        const argv = index === 0
+          ? editorInvocation(editor, cwd, [pair], incremental, isolatedDir)
+          : [editor.command, ...editor.args, "--disable-extensions", "--user-data-dir", isolatedDir, "--diff", ...pair];
+        await launchReviewGui(argv, isolatedDir);
+        launched++;
+      }
+    } catch (error) {
+      if (launched === 0) {
+        try { rmSync(isolatedDir, { recursive: true, force: true }); } catch { /* ignore cleanup error */ }
+      }
+      throw error;
+    }
+    return undefined;
+  }
   if (editor.kind === "zed") {
     const pairs = await materializeReviewPairs(cwd, from, head, files);
-    await launchReviewGui(editorInvocation(editor, cwd, pairs, incremental), cwd);
+    const pairRoot = pairs[0] ? dirname(pairs[0][0]) : cwd;
+    await launchReviewGui(editorInvocation(editor, cwd, pairs, incremental), pairRoot);
     return undefined;
   }
   const configured = await run("git", ["config", "--get", "diff.tool"], { cwd, reject: false });

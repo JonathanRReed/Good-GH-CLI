@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import { getConfig } from "../services/config.ts";
 import { discoverProjects, projectPath } from "../services/projects/discovery.ts";
+import { isUntrustedEmbeddedBareClone } from "../services/projects/hosts.ts";
 import { readProjectIndex } from "../services/projects/index-store.ts";
 import { coverageOwner, selectedCoverage } from "../services/projects/coverage.ts";
 import { findLost, sortLost } from "../services/projects/lost.ts";
@@ -16,8 +17,9 @@ import { fail, jsonOut, p } from "../utils/ui.ts";
 export async function cleanupProjects(names: string[], all: boolean, defaultAll = false): Promise<{ clones: IndexedClone[]; coverage: DiscoveryCoverage }> {
   if (all && names.length) throw new Error("Choose project names or --all, not both");
   const index = readProjectIndex();
-  const discovered = await discoverProjects({ config: getConfig(), registered: index.registered, excluded: index.excluded, known: index.clones });
-  const available = [...discovered.clones, ...index.clones.filter(clone => !discovered.clones.some(current => current.commonDir === clone.commonDir))];
+  const config = getConfig();
+  const discovered = await discoverProjects({ config, registered: index.registered, excluded: index.excluded, known: index.clones });
+  const available = [...discovered.clones, ...index.clones.filter(clone => !discovered.clones.some(current => current.commonDir === clone.commonDir) && !isUntrustedEmbeddedBareClone(clone, index.registered, config))];
   if (all || (!names.length && defaultAll)) return { clones: available, coverage: discovered.coverage };
   if (!names.length) {
     const current = projectPath((await projectGit(process.cwd(), ["rev-parse", "--path-format=absolute", "--git-common-dir"])).stdout.trim());

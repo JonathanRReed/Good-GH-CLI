@@ -3,11 +3,10 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSyn
 import { homedir } from "node:os";
 import { basename, dirname, join, parse, resolve } from "node:path";
 import { getConfig, type GoodGhConfig } from "../config.ts";
-import { worktreeList } from "../git/worktree.ts";
 import { run } from "../../utils/exec.ts";
 import { discoverProjects, projectPath, remoteIdentity } from "./discovery.ts";
-import { checkoutCreator } from "./hosts.ts";
-import { gitLine, inventoryGitOptions, projectGit } from "./git.ts";
+import { checkoutCreator, isBareClone } from "./hosts.ts";
+import { bareGitArgs, gitLine, inventoryGitOptions, projectGit, projectWorktreeList } from "./git.ts";
 import { protectReflog, reflogWork } from "./reflog.ts";
 import { within } from "./paths.ts";
 import { volumeAvailable } from "./volumes.ts";
@@ -70,10 +69,11 @@ async function requireFreshRemoteRefs(commonDir: string, refs: RefProof[], maxDa
   if (!refs.length) throw new Error("remote refs fetch age unknown; run with --fetch");
   for (const ref of refs) {
     if (fetchDate && fetchedOids.has(ref.oid)) continue;
-    const symbolic = await run("git", ["symbolic-ref", "--quiet", ref.ref], { ...inventoryGitOptions, cwd: commonDir, reject: false });
+    const bareArgs = bareGitArgs(commonDir, true);
+    const symbolic = await run("git", [...bareArgs, "symbolic-ref", "--quiet", ref.ref], { ...inventoryGitOptions, cwd: commonDir, reject: false });
     if (symbolic.exitCode > 1) throw new Error("remote refs fetch age unknown; run with --fetch");
     const name = symbolic.exitCode === 0 ? gitLine(symbolic.stdout) : ref.ref;
-    const result = await projectGit(commonDir, ["reflog", "show", "-n1", "--date=unix", "--format=%gd", name, "--"]);
+    const result = await projectGit(commonDir, ["reflog", "show", "-n1", "--date=unix", "--format=%gd", name, "--"], undefined, undefined, { allowBare: true });
     const match = /@\{(\d+)\}/.exec(result.stdout);
     if (!match?.[1]) throw new Error("remote refs fetch age unknown; run with --fetch");
     if (stale(Number(match[1]) * 1000)) throw new Error(oldReason);
@@ -88,7 +88,7 @@ export async function freshClone(clone: Clone, config: GoodGhConfig = getConfig(
   return fresh;
 }
 export async function refsForTidy(commonDir: string): Promise<RefProof[]> {
-  const text = (await projectGit(commonDir, ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)", "refs/heads/", "refs/remotes/", "refs/ggh/merged-prs/", "refs/stash"])).stdout;
+  const text = (await projectGit(commonDir, ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)", "refs/heads/", "refs/remotes/", "refs/ggh/merged-prs/", "refs/stash"], undefined, undefined, { allowBare: true })).stdout;
   return text.split("\n").filter(Boolean).map(line => {
     const [ref, oid, symbolic] = line.split("\0");
     if (!ref || !oid || !/^[a-f0-9]{40,64}$/.test(oid)) throw new Error("Cannot parse exact ref identity");
@@ -97,17 +97,17 @@ export async function refsForTidy(commonDir: string): Promise<RefProof[]> {
   });
 }
 export async function unpublishedCount(commonDir: string, oid: string): Promise<number> {
-  const text = (await projectGit(commonDir, ["--no-replace-objects", "rev-list", "--count", oid, "--not", "--remotes", "--"])).stdout.trim();
+  const text = (await projectGit(commonDir, ["--no-replace-objects", "rev-list", "--count", oid, "--not", "--remotes", "--"], undefined, undefined, { allowBare: true })).stdout.trim();
   if (!/^\d+$/.test(text)) throw new Error("Cannot prove remote reachability");
   return Number(text);
 }
 async function ancestor(commonDir: string, tip: string, destination: string): Promise<boolean> {
-  const result = await run("git", ["--no-replace-objects", "merge-base", "--is-ancestor", tip, destination], { ...inventoryGitOptions, cwd: commonDir, timeoutMs: 3000, reject: false });
+  const result = await run("git", [...bareGitArgs(commonDir, true), "--no-replace-objects", "merge-base", "--is-ancestor", tip, destination], { ...inventoryGitOptions, cwd: commonDir, timeoutMs: 3000, reject: false });
   if (result.exitCode > 1) throw new Error("Cannot prove ancestry");
   return result.exitCode === 0;
 }
 export async function configValue(cwd: string, key: string): Promise<string | null> {
-  const result = await run("git", ["config", "--get", key], { ...inventoryGitOptions, cwd, reject: false });
+  const result = await run("git", [...bareGitArgs(cwd, true), "config", "--get", key], { ...inventoryGitOptions, cwd, reject: false });
   if (result.exitCode === 1) return null;
   if (result.exitCode !== 0) throw new Error("Cannot inspect Git configuration");
   return gitLine(result.stdout);
@@ -125,8 +125,8 @@ export async function cachedLogin(host: string): Promise<string | null> {
 export async function remoteOwnership(commonDir: string, branch: string): Promise<{ destination: string; login: string } | null> {
   const push = await configValue(commonDir, `branch.${branch}.pushRemote`) ?? await configValue(commonDir, "remote.pushDefault") ?? await configValue(commonDir, `branch.${branch}.remote`) ?? "origin";
   if (push !== "origin") return null;
-  const url = (await projectGit(commonDir, ["remote", "get-url", "origin"])).stdout.trim();
-  const destination = (await projectGit(commonDir, ["remote", "get-url", "--push", "--all", "origin"])).stdout.trim();
+  const url = (await projectGit(commonDir, ["remote", "get-url", "origin"], undefined, undefined, { allowBare: true })).stdout.trim();
+  const destination = (await projectGit(commonDir, ["remote", "get-url", "--push", "--all", "origin"], undefined, undefined, { allowBare: true })).stdout.trim();
   if (url !== destination || destination.includes("\n")) return null;
   const repo = remoteIdentity(url);
   if (!repo) return null;
@@ -219,17 +219,18 @@ export async function classifyTidyClone(input: Clone, options: TidyOptions = {},
   try {
     const clone = await freshClone(input, config);
     const commonDir = clone.commonDir;
+    const bareOption = isBareClone(clone) ? { allowBare: true } : undefined;
     if (existsSync(join(commonDir, "info", "grafts"))) throw new Error("Commit grafts present; ancestry is unprovable");
     if (existsSync(join(commonDir, "shallow"))) throw new Error("Shallow history; keep until full ancestry is available");
     const refs = await refsForTidy(commonDir);
     const remoteRefs = refs.filter(ref => ref.ref.startsWith("refs/remotes/"));
     const hasStash = refs.some(ref => ref.ref === "refs/stash");
-    const stash = tidyDigest(hasStash ? (await projectGit(commonDir, ["reflog", "show", "--format=%H%x00%gd%x00%gs", "refs/stash"])).stdout : "");
+    const stash = tidyDigest(hasStash ? (await projectGit(commonDir, ["reflog", "show", "--format=%H%x00%gd%x00%gs", "refs/stash"], undefined, undefined, bareOption)).stdout : "");
     const cloneIdentity = directoryIdentity(commonDir);
-    const trees = await worktreeList(commonDir, inventoryGitOptions);
+    const trees = await projectWorktreeList(commonDir, { ...inventoryGitOptions, ...(bareOption ?? {}) });
     const defaults: RefProof[] = [];
     for (const remote of clone.remotes) {
-      const head = await run("git", ["symbolic-ref", "--quiet", `refs/remotes/${remote.name}/HEAD`], { ...inventoryGitOptions, cwd: commonDir, reject: false });
+      const head = await run("git", [...bareGitArgs(commonDir, bareOption?.allowBare), "symbolic-ref", "--quiet", `refs/remotes/${remote.name}/HEAD`], { ...inventoryGitOptions, cwd: commonDir, reject: false });
       if (head.exitCode > 1) throw new Error("Cannot determine remote default branch");
       const target = refs.find(ref => ref.ref === head.stdout.trim());
       if (target) defaults.push(target);
@@ -327,7 +328,7 @@ export async function classifyTidyClone(input: Clone, options: TidyOptions = {},
       let listing: string[] | Error;
       try {
         expire = await configValue(commonDir, "gc.worktreePruneExpire") ?? expire;
-        const dryRun = await projectGit(commonDir, ["worktree", "prune", "--dry-run", "--verbose", `--expire=${expire}`]);
+        const dryRun = await projectGit(commonDir, ["worktree", "prune", "--dry-run", "--verbose", `--expire=${expire}`], undefined, undefined, bareOption);
         listing = (dryRun.stdout + dryRun.stderr).split(/\r?\n/).filter(Boolean);
       } catch (error) { listing = error instanceof Error ? error : new Error("Cannot list prunable worktree metadata"); }
       for (const checkout of prunable) {
@@ -361,14 +362,14 @@ export async function classifyTidyClone(input: Clone, options: TidyOptions = {},
       }
     }
     for (const branch of checkedOut.keys()) result.kept.push({ target: branch, reason: "Checked out in a worktree" });
-    const newest = (await projectGit(commonDir, ["for-each-ref", "--sort=-committerdate", "--format=%(committerdate:unix)", "refs/heads/", "refs/remotes/"])).stdout.trim().split("\n").map(Number).filter(Number.isFinite);
+    const newest = (await projectGit(commonDir, ["for-each-ref", "--sort=-committerdate", "--format=%(committerdate:unix)", "refs/heads/", "refs/remotes/"], undefined, undefined, bareOption)).stdout.trim().split("\n").map(Number).filter(Number.isFinite);
     for (const checkout of clone.checkouts.filter(checkout => !checkout.branch && checkout.head)) {
-      const date = Number((await projectGit(commonDir, ["log", "-1", "--format=%ct", checkout.head ?? "HEAD", "--"])).stdout.trim());
+      const date = Number((await projectGit(commonDir, ["log", "-1", "--format=%ct", checkout.head ?? "HEAD", "--"], undefined, undefined, bareOption)).stdout.trim());
       if (Number.isFinite(date)) newest.push(date);
     }
     const last = Math.max(0, ...newest.map(seconds => seconds * 1000), result.fetchedAt ? Date.parse(result.fetchedAt) : 0);
     if (last && Date.now() - last > (options.staleDays ?? 120) * 86400000) result.hints.push({ kind: "stale-repo", target: commonDir, reason: `No commits or recorded fetch in ${options.staleDays ?? 120} days; report only` });
-    const objects = (await projectGit(commonDir, ["count-objects", "-v"])).stdout;
+    const objects = (await projectGit(commonDir, ["count-objects", "-v"], undefined, undefined, bareOption)).stdout;
     if (/^count: [1-9]/m.test(objects) || /^garbage: [1-9]/m.test(objects)) result.hints.push({ kind: "gc-hint", target: commonDir, reason: "Loose or garbage objects present; inspect git count-objects -v. No GC executed" });
   } catch (error) { result.actions = []; result.kept.push({ target: input.commonDir, reason: reason(error) }); }
   return result;

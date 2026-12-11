@@ -3,11 +3,11 @@ import { join } from "node:path";
 import { ExecError, run } from "../../utils/exec.ts";
 import { getConfig, type GoodGhConfig } from "../config.ts";
 import { NON_INTERACTIVE_ENV } from "../git/exec.ts";
-import { worktreeList, type WorktreeInfo } from "../git/worktree.ts";
+import { type WorktreeInfo } from "../git/worktree.ts";
 import { acquireProcessLock } from "../process-lock.ts";
 import { projectPath, redactRemoteUrl, within } from "./discovery.ts";
-import { checkoutHost } from "./hosts.ts";
-import { gitLine, projectLockPath, projectNetworkOptions, safeTrackingFetch } from "./git.ts";
+import { checkoutHost, isBareClone, isUntrustedEmbeddedBareClone } from "./hosts.ts";
+import { bareGitArgs, gitLine, projectLockPath, projectNetworkOptions, projectWorktreeList, safeTrackingFetch } from "./git.ts";
 import { fetchedAt } from "./tidy-plan.ts";
 import type { IndexedClone } from "./types.ts";
 
@@ -52,8 +52,17 @@ function remaining(deadline: number): number {
   if (ms <= 0) throw new Error("Clone sync deadline exceeded");
   return ms;
 }
-async function git(cwd: string, args: string[], deadline: number, reject = true) {
-  return run("git", ["-c", "core.fsmonitor=false", "-c", `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`, "-c", "submodule.recurse=false", ...args], { ...syncEnv, cwd, timeoutMs: remaining(deadline), reject });
+async function git(cwd: string, args: string[], deadline: number, reject = true, allowBare = false) {
+  const bareArgs = bareGitArgs(cwd, allowBare ? true : undefined);
+  return run("git", [
+    "-c", "safe.bareRepository=explicit",
+    "-c", "core.fsmonitor=false",
+    "-c", `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`,
+    "-c", "submodule.recurse=false",
+    "-c", "protocol.ext.allow=never",
+    ...bareArgs,
+    ...args,
+  ], { ...syncEnv, cwd, timeoutMs: remaining(deadline), reject });
 }
 function message(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
@@ -96,7 +105,7 @@ async function checkoutState(checkout: WorktreeInfo, commonDir: string, deadline
   return { outcome: "ready", branch, old, new: next };
 }
 
-async function syncCheckout(checkout: WorktreeInfo, commonDir: string, deadline: number, options: ProjectSyncOptions): Promise<CheckoutSyncResult> {
+async function syncCheckout(checkout: WorktreeInfo, commonDir: string, deadline: number, options: ProjectSyncOptions, allowBare = false): Promise<CheckoutSyncResult> {
   const identity = { path: checkout.path, branch: checkout.branch };
   if (!options.includeHostWorktrees && hostOwned(checkout.path, options)) return { ...identity, outcome: "skipped", reason: "host-owned" };
   if (options.signal?.aborted) return { ...identity, outcome: "skipped", reason: "cancelled" };
@@ -105,7 +114,7 @@ async function syncCheckout(checkout: WorktreeInfo, commonDir: string, deadline:
     if (state.outcome !== "ready") return { ...identity, ...state };
     if (options.dryRun) return { ...identity, outcome: "skipped", reason: "dry-run" };
     // Recheck file state, HEAD, locks and upstream immediately before the effect.
-    const currentList = await worktreeList(commonDir, { ...syncEnv, timeoutMs: remaining(deadline) });
+    const currentList = await projectWorktreeList(commonDir, { ...syncEnv, timeoutMs: remaining(deadline), ...(allowBare ? { allowBare: true } : {}) });
     const live = currentList.find(row => projectPath(row.path) === projectPath(checkout.path));
     if (!live || live.branch !== state.branch) return { ...identity, outcome: "skipped", reason: "identity-changed" };
     const recheck = await checkoutState(live, commonDir, deadline);
@@ -128,15 +137,25 @@ async function syncCheckout(checkout: WorktreeInfo, commonDir: string, deadline:
 async function syncClone(clone: IndexedClone, options: ProjectSyncOptions): Promise<CloneSyncResult> {
   const commonDir = projectPath(clone.commonDir);
   const result: CloneSyncResult = { commonDir, name: clone.displayName, outcome: "up-to-date", ...(options.dryRun ? { refSnapshot: { fetchedAt: fetchedAt(commonDir) } } : {}), checkouts: [], fetches: [], forkUpstream: { outcome: "skipped", reason: "not-requested" } };
+  if (isUntrustedEmbeddedBareClone(clone, undefined, options.config)) {
+    return {
+      ...result,
+      outcome: "skipped",
+      reason: "untrusted-bare-repository",
+      checkouts: clone.checkouts.map(row => ({ path: row.path, branch: row.branch, outcome: "skipped", reason: "untrusted-bare-repository" })),
+    };
+  }
+  const allowBare = isBareClone(clone);
   const deadline = Date.now() + (options.timeoutMs ?? 120_000);
   let release: (() => Promise<void>) | undefined;
   try {
     // Resolve against the common directory itself, never through a cached checkout.
-    const identity = gitLine((await git(commonDir, ["rev-parse", "--path-format=absolute", "--git-common-dir"], deadline)).stdout);
+    const identity = gitLine((await git(commonDir, ["rev-parse", "--path-format=absolute", "--git-common-dir"], deadline, true, allowBare)).stdout);
     if (projectPath(identity) !== commonDir) throw new Error("Clone identity changed; refresh the project index");
     release = await acquireProcessLock(projectLockPath(commonDir), Math.min(30000, remaining(deadline)));
-    const checkouts = await worktreeList(commonDir, { ...syncEnv, timeoutMs: remaining(deadline) });
-    const remotes = (await git(commonDir, ["remote"], deadline)).stdout.split(/\r?\n/).filter(Boolean);
+    const checkouts = await projectWorktreeList(commonDir, { ...syncEnv, timeoutMs: remaining(deadline), ...(allowBare ? { allowBare: true } : {}) });
+    const hasSyncableCheckout = checkouts.some(checkout => !checkout.isBare && (options.includeHostWorktrees || !hostOwned(checkout.path, options)));
+    const remotes = hasSyncableCheckout ? (await git(commonDir, ["remote"], deadline, true, allowBare)).stdout.split(/\r?\n/).filter(Boolean) : [];
     if (options.forkUpstream && !options.signal?.aborted) {
       const repo = clone.primary;
       if (!repo) result.forkUpstream = { outcome: "skipped", reason: "no-fork-target" };
@@ -154,7 +173,7 @@ async function syncClone(clone: IndexedClone, options: ProjectSyncOptions): Prom
     for (const remote of remotes) {
       if (options.signal?.aborted || options.dryRun) break;
       try {
-        await safeTrackingFetch(commonDir, remote, deadline);
+        await safeTrackingFetch(commonDir, remote, deadline, allowBare ? { allowBare: true } : undefined);
         result.fetches.push({ remote, outcome: "updated" });
       } catch (error) {
         const uncertain = error instanceof ExecError && /timed out|exceeded output limit/.test(error.message);
@@ -163,7 +182,7 @@ async function syncClone(clone: IndexedClone, options: ProjectSyncOptions): Prom
     }
     for (const checkout of checkouts) {
       if (result.fetches.some(fetch => fetch.outcome !== "updated")) result.checkouts.push({ path: checkout.path, branch: checkout.branch, outcome: "skipped", reason: "fetch-failed" });
-      else result.checkouts.push(await syncCheckout(checkout, commonDir, deadline, options));
+      else result.checkouts.push(await syncCheckout(checkout, commonDir, deadline, options, allowBare));
     }
     const failure = [...result.fetches, ...result.checkouts].find(row => row.outcome === "failed");
     const uncertain = [...result.fetches, result.forkUpstream, ...result.checkouts].find(row => row.outcome === "uncertain");

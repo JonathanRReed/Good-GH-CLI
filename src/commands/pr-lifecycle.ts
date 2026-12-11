@@ -174,16 +174,29 @@ export function registerPrLifecycleCommands(pr: Command): void {
           }
         }
       }
+      const fullSha = (value: string): boolean => /^[a-f0-9]{40}$/i.test(value);
       const mergeSet = stack ? stackMergeSet(stack, num) : [];
       if (stack && target) {
         if (options?.auto) {
           fail(`#${num} is in GitHub stack #${stack.number}. ggh cannot enable auto-merge on a stacked PR; merge it once checks pass.`);
           return;
         }
+        const targetMember = mergeSet.find((pr) => pr.number === num);
+        if (!targetMember || !mergeSet.every((pr) => fullSha(pr.headSha))) {
+          fail(`GitHub stack #${stack.number} is missing pinned head SHAs for #${num} or PRs below it. Refresh the stack and retry.`);
+          return;
+        }
+        if (targetMember.headSha.toLowerCase() !== matchHeadCommit.toLowerCase()) {
+          fail(`PR #${num} head SHA in stack #${stack.number} (${targetMember.headSha.slice(0, 12)}) does not match ${matchHeadCommit.slice(0, 12)}. Review the stack and retry.`);
+          return;
+        }
         const below = mergeSet.filter((pr) => pr.number !== num);
         p.log.warn(below.length
           ? `#${num} is in GitHub stack #${stack.number}. Merging it also merges ${below.map((pr) => `#${pr.number}`).join(", ")} in one atomic step:`
           : `#${num} is in GitHub stack #${stack.number}; every PR below it is already merged.`);
+        if (below.length) {
+          p.log.info(`GitHub's async merge API atomically pins only #${num}'s head SHA; ggh rechecks lower PR heads immediately before merging.`);
+        }
         for (const pr of mergeSet) p.log.message(`  #${pr.number} ${pc.cyan(pr.headRef)} ${pc.dim(pr.headSha.slice(0, 12))}`);
       }
 
@@ -225,8 +238,16 @@ export function registerPrLifecycleCommands(pr: Command): void {
         // GitHub pins only the target's head; recheck the PRs below it after confirmation.
         let fresh: NativeStack | null;
         try { fresh = await findNativeStack(target); } catch (err) { failFromGitHub(err); return; }
-        const identity = (set: typeof mergeSet) => set.map((pr) => `${pr.number}:${pr.headSha}`).join(",");
-        if (!fresh || fresh.number !== stack.number || identity(stackMergeSet(fresh, num)) !== identity(mergeSet)) {
+        const freshSet = fresh ? stackMergeSet(fresh, num) : [];
+        const identity = (set: typeof mergeSet) => set.map((pr) => `${pr.number}:${pr.headSha.toLowerCase()}`).join(",");
+        if (
+          !fresh ||
+          !fresh.open ||
+          fresh.number !== stack.number ||
+          freshSet.length === 0 ||
+          !freshSet.every((pr) => fullSha(pr.headSha)) ||
+          identity(freshSet) !== identity(mergeSet)
+        ) {
           fail(`GitHub stack #${stack.number} changed after the preview. Nothing was merged. Review the stack and retry.`);
           return;
         }

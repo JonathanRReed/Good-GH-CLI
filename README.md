@@ -39,7 +39,7 @@ ggh tidy --dry-run                    # Preview cleanup in the current clone
 ggh tidy --audit codex --ai --dry-run # Optional provider audit; requires consent
 ggh sync --all                       # Fetch and fast-forward eligible checkouts
 ggh inbox                            # Review requests, PRs to fix, PRs ready to merge
-ggh review 42 --editor                # Prepare a review checkout and open it
+ggh review 42 --editor                # Open the PR diff in a supported editor
 ggh ci why                           # Bounded failure evidence for this branch's PR
 ```
 
@@ -70,7 +70,9 @@ Bulk sync fetches each remote once per clone and fast-forwards eligible checkout
 
 `ggh inbox` brings GitHub's pull request inbox to the terminal: review requests, your PRs with failing checks, requested changes, or conflicts, and your PRs ready to merge or already queued. Each PR names the local checkout from the projects index (for your own PRs, one on the PR branch when it exists) and the next command to run there. It never runs them. One GraphQL request with a 20-second deadline; a failed section reports why while the others still show. Filter with `ggh inbox owner` or `ggh inbox owner/repo`. A PR with no required review counts as ready once checks pass and it is mergeable.
 
-Review prepares a separate checkout without copying `.env` files or initializing submodules. `--editor` requires a supported GUI editor; plain review can fall back to terminal diff tools. `--mark` records inspected base/head SHAs explicitly; `--since last` compares against that mark. Opening an editor does not mark a review complete. Agent mode returns data without launching an editor, but can fetch refs and create the checkout.
+Review prepares a separate checkout without copying `.env` files or initializing submodules. Run `ggh review 42` to read the diff in the terminal. Pass `--editor` to open temporary file pairs in a supported GUI editor. Agent mode can fetch refs and prepare the checkout without opening an editor.
+
+Use `--mark` to record the base and head commits you inspected. `--since last` compares against that mark. Opening an editor leaves your mark unchanged.
 
 `ci why` links failed checks, steps, annotations, and extracted log lines to a revision. It reads full-job logs when a failed step points elsewhere. Missing logs, stale runs, and truncation remain explicit. It is a read-only prototype; diagnosis accuracy has not passed a blind trial.
 
@@ -156,6 +158,8 @@ ggh squash 3 --message "feat: combine changes" --no-input
 ```
 
 Stack parents live in Git config. Restack changes local branches; submit explicitly publishes, using expected-tip leases for rewritten branches. Submit's plan binds the GitHub repository, each push URL, every branch's exact tip and parent, the draft flag, and the GitHub-stack choice into a `snapshotId`. Agents must pass `--approve-plan <snapshotId>` from an identical `--dry-run --agent`; `--yes` only skips a human's prompt. Submit refuses a non-GitHub push remote and branches behind their parent; run `ggh stack restack` first, or pass `--allow-stale`. Plain stack list is offline. When the submitted branches form one chain, submit also links the PRs as a [GitHub stack](https://docs.github.com/en/pull-requests/how-tos/stacked-pull-requests): it creates one or appends to a matching one, never reorders a different one, and reports `nativeStack` (`--no-native-stack` opts out). `ggh pr merge` on a stacked PR lists every unmerged PR below it, rechecks their heads after confirmation, and merges them in one atomic step through the async merge API. Named stash restore pops after confirmation; legacy tagged stashes still work. Squash keeps original commits under a recovery ref. Inspect partial failures before retrying.
+
+When you merge a native GitHub stack, `ggh` checks every open head again after confirmation. GitHub accepts one expected commit for the target PR. Lower PRs can still change between the last check and the merge.
 
 ### Issues, CI, and repositories
 

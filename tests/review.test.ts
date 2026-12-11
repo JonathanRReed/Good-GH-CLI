@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { checkoutForReview } from "../src/services/git/worktree.ts";
-import { detectReviewEditor, editorInvocation, materializeReviewPairs } from "../src/services/review/editors.ts";
+import { cleanupStaleReviewEditorProfiles, detectReviewEditor, editorInvocation, materializeReviewPairs } from "../src/services/review/editors.ts";
 import { detectReviewPager } from "../src/services/review/pager.ts";
 import { markReview, readReviewMark } from "../src/services/review/ledger.ts";
 import { run } from "../src/utils/exec.ts";
@@ -398,26 +398,159 @@ test("launches Zed once for multiple diffs with detached ignored stdio", async (
   rmSync(join(calls[0].args[1], "..", "..", ".."), { recursive: true, force: true });
 });
 
-for (const installed of [false, true]) {
-  test(`opens the VS Code folder and ${installed ? "omits" : "prints"} the missing-extension hint`, async () => {
-    const output = await runFixture([], { root, invoke: `
+for (const kind of ["code", "cursor"] as const) {
+  test(`opens ${kind} with isolated user-data-dir, disabled extensions, and materialized diffs instead of the checkout folder`, async () => {
+    const fixture = await repository();
+    const head = await commit(fixture.repo, "changed\n");
+    const output = await runFixture([], { root, cwd: fixture.repo, invoke: `
       const calls = [];
       const originalSpawn = Bun.spawn;
       Bun.spawn = (argv, options) => {
-        if (argv[0] !== 'code') return originalSpawn(argv, options);
-        if (argv.includes('--list-extensions')) return { pid:0, stdout:new Blob([${JSON.stringify(installed ? "GitHub.vscode-pull-request-github\n" : "other.extension\n")}]).stream(), stderr:new Blob([]).stream(), exited:Promise.resolve(0), kill(){}, stdin:null };
-        calls.push({command:argv[0],args:argv.slice(1),options}); return {unref(){}};
+        if (argv[0] !== ${JSON.stringify(kind)}) return originalSpawn(argv, options);
+        calls.push({ command: argv[0], args: argv.slice(1), options });
+        return { unref(){} };
       };
       const { openReviewEditor } = await import(${JSON.stringify(new URL("../src/services/review/editors.ts", import.meta.url).href)});
-      const hint = await openReviewEditor({editor:{kind:'code',command:'code',args:[]},cwd:${JSON.stringify(root)},from:'a'.repeat(40),head:'b'.repeat(40),files:[],incremental:false});
-      console.log(JSON.stringify({hint,calls}));
+      const emptyHint = await openReviewEditor({ editor: { kind: ${JSON.stringify(kind)}, command: ${JSON.stringify(kind)}, args: [] }, cwd: ${JSON.stringify(fixture.repo)}, from: ${JSON.stringify(fixture.base)}, head: ${JSON.stringify(head)}, files: [], incremental: false });
+      const hint = await openReviewEditor({ editor: { kind: ${JSON.stringify(kind)}, command: ${JSON.stringify(kind)}, args: [] }, cwd: ${JSON.stringify(fixture.repo)}, from: ${JSON.stringify(fixture.base)}, head: ${JSON.stringify(head)}, files: ["file.ts"], incremental: false });
+      console.log(JSON.stringify({ emptyHint, hint, calls }));
     ` });
-    expect(output.exitCode).toBe(0);
+    expect(output.exitCode, output.stderr).toBe(0);
     const value = JSON.parse(output.stdout);
-    expect(value.calls).toMatchObject([{ command: "code", args: [root], options: { detached: true } }]);
-    expect(value.hint).toBe(installed ? undefined : "Install GitHub Pull Requests in code for PR diffs and comments.");
+    expect(value.emptyHint).toBeUndefined();
+    expect(value.hint).toBeUndefined();
+    expect(value.calls).toHaveLength(1);
+    const call = value.calls[0];
+    expect(call.command).toBe(kind);
+    expect(call.args).toContain("--disable-extensions");
+    expect(call.args).toContain("--new-window");
+    expect(call.args).toContain("--diff");
+    expect(call.args).not.toContain(fixture.repo);
+    expect(call.options.cwd).not.toBe(fixture.repo);
+    const dataDirIndex = call.args.indexOf("--user-data-dir");
+    expect(dataDirIndex).toBeGreaterThanOrEqual(0);
+    const dataDir = call.args[dataDirIndex + 1];
+    expect(dataDir).toBeTruthy();
+    expect(dataDir.startsWith(fixture.repo)).toBe(false);
+    const diffIndex = call.args.indexOf("--diff");
+    const baseFile = call.args[diffIndex + 1];
+    const headFile = call.args[diffIndex + 2];
+    expect(readFileSync(baseFile, "utf8")).toBe("base\n");
+    expect(readFileSync(headFile, "utf8")).toBe("changed\n");
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(join(baseFile, "..", "..", ".."), { recursive: true, force: true });
   });
 }
+
+test("cleans up stale unlocked editor profiles without touching active profiles or temp diff files", () => {
+  const fakePrivateRoot = join(root, "private-temp-root");
+  mkdirSync(fakePrivateRoot, { recursive: true, mode: 0o700 });
+  const now = Date.now();
+  const oldTime = new Date(now - 48 * 60 * 60 * 1000);
+
+  const staleProfile = join(fakePrivateRoot, "review-editor-stale");
+  const recentProfile = join(fakePrivateRoot, "review-editor-recent");
+  const activeLockedProfile = join(fakePrivateRoot, "review-editor-active");
+  const deadLockedProfile = join(fakePrivateRoot, "review-editor-dead");
+  const diffDir = join(fakePrivateRoot, "review-diff-active");
+  const outsideTarget = join(root, "outside-editor-target");
+  for (const dir of [staleProfile, recentProfile, activeLockedProfile, deadLockedProfile, diffDir, outsideTarget]) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, "marker.txt"), "synthetic\n");
+  }
+  if (process.platform !== "win32") {
+    symlinkSync(`synthetic-host-${process.pid}`, join(activeLockedProfile, "SingletonLock"));
+    symlinkSync("synthetic-host-999999", join(deadLockedProfile, "SingletonLock"));
+    symlinkSync(outsideTarget, join(fakePrivateRoot, "review-editor-symlink"));
+  }
+  for (const dir of [staleProfile, activeLockedProfile, deadLockedProfile, diffDir]) {
+    utimesSync(join(dir, "marker.txt"), oldTime, oldTime);
+    utimesSync(dir, oldTime, oldTime);
+  }
+  const futureNow = now + 48 * 60 * 60 * 1000;
+  utimesSync(join(recentProfile, "marker.txt"), new Date(futureNow), new Date(futureNow));
+  utimesSync(recentProfile, new Date(futureNow), new Date(futureNow));
+
+  const removed = cleanupStaleReviewEditorProfiles({
+    rootDir: fakePrivateRoot,
+    maxAgeMs: 24 * 60 * 60 * 1000,
+    nowMs: futureNow,
+    isPidAlive: (pid) => pid === process.pid,
+  });
+
+  expect(removed).toContain(staleProfile);
+  expect(existsSync(staleProfile)).toBe(false);
+  if (process.platform !== "win32") {
+    expect(removed).toContain(deadLockedProfile);
+    expect(existsSync(deadLockedProfile)).toBe(false);
+    expect(existsSync(activeLockedProfile)).toBe(true);
+    expect(existsSync(outsideTarget)).toBe(true);
+  }
+  expect(existsSync(recentProfile)).toBe(true);
+  expect(existsSync(diffDir)).toBe(true);
+  expect(readFileSync(join(diffDir, "marker.txt"), "utf8")).toBe("synthetic\n");
+});
+
+test("cleans up newly created editor profile immediately if initial GUI launch throws", async () => {
+  const fixture = await repository();
+  const head = await commit(fixture.repo, "changed\n");
+  const output = await runFixture([], { root, cwd: fixture.repo, invoke: `
+    const fs = await import("node:fs");
+    let capturedDataDir = "";
+    const originalSpawn = Bun.spawn;
+    Bun.spawn = (argv, options) => {
+      if (argv[0] === "code") {
+        capturedDataDir = argv[argv.indexOf("--user-data-dir") + 1] ?? "";
+        throw new Error("synthetic spawn failure");
+      }
+      return originalSpawn(argv, options);
+    };
+    const { openReviewEditor } = await import(${JSON.stringify(new URL("../src/services/review/editors.ts", import.meta.url).href)});
+    let threw = false;
+    try {
+      await openReviewEditor({ editor: { kind: "code", command: "code", args: [] }, cwd: ${JSON.stringify(fixture.repo)}, from: ${JSON.stringify(fixture.base)}, head: ${JSON.stringify(head)}, files: ["file.ts"], incremental: false });
+    } catch {
+      threw = true;
+    }
+    console.log(JSON.stringify({ threw, capturedDataDir, existsAfter: capturedDataDir ? fs.existsSync(capturedDataDir) : false }));
+  ` });
+  expect(output.exitCode, output.stderr).toBe(0);
+  const result = JSON.parse(output.stdout);
+  expect(result.threw).toBe(true);
+  expect(result.capturedDataDir).toContain("review-editor-");
+  expect(result.existsAfter).toBe(false);
+});
+
+test("review does not auto-launch a GUI editor unless --editor is explicitly passed", async () => {
+  const fixture = await repository();
+  const head = await commit(fixture.repo, "changed\n");
+  const output = await runFixture(["review", "42"], {
+    root,
+    cwd: fixture.repo,
+    responses: [
+      { prefix: ["pr", "view", "42"], stdout: JSON.stringify({ number: 42, url: "https://github.com/fixture/repo/pull/42", headRefOid: head, baseRefOid: fixture.base }) },
+    ],
+    invoke: `
+      process.env.XDG_CONFIG_HOME = ${JSON.stringify(fixture.parent)};
+      process.env.GGH_REVIEW_EDITOR = "code";
+      const { mock } = await import("bun:test");
+      let pagerCalled = false;
+      mock.module(${JSON.stringify(new URL("../src/services/review/pager.ts", import.meta.url).href)}, () => ({
+        detectReviewPager: () => "renderer",
+        showReviewPager: async () => { pagerCalled = true; },
+      }));
+      const originalSpawn = Bun.spawn;
+      Bun.spawn = (argv, options) => {
+        if (argv[0] === "code") throw new Error("Editor must not auto-launch without --editor");
+        return originalSpawn(argv, options);
+      };
+      const { runCli } = await import(${JSON.stringify(new URL("../src/index.ts", import.meta.url).href)});
+      await runCli(["bun", "ggh", "review", "42"]);
+      if (!pagerCalled) throw new Error("Expected pager fallback without --editor");
+    `,
+  });
+  expect(output.exitCode, output.stderr).toBe(0);
+});
 
 test("pipes a diff to inherited pager stdin", async () => {
   const output = await runFixture([], { root, invoke: `

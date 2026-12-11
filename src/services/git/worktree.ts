@@ -58,8 +58,15 @@ function isStrictDescendant(directory: string, candidate: string): boolean {
 }
 
 
-export async function worktreeList(cwd = process.cwd(), options: Omit<RunOptions, "cwd"> = {}): Promise<WorktreeInfo[]> {
-  const { stdout } = await run("git", ["worktree", "list", "--porcelain", "-z"], { ...options, cwd });
+export async function worktreeList(
+  cwd = process.cwd(),
+  options: Omit<RunOptions, "cwd"> & { gitDir?: string } = {},
+): Promise<WorktreeInfo[]> {
+  const { gitDir, ...runOptions } = options;
+  const args = gitDir
+    ? ["-c", "safe.bareRepository=explicit", "--git-dir", gitDir, "worktree", "list", "--porcelain", "-z"]
+    : ["worktree", "list", "--porcelain", "-z"];
+  const { stdout } = await run("git", args, { ...runOptions, cwd });
   const entries: WorktreeInfo[] = [];
   for (const block of stdout.split("\0\0")) {
     const entry: WorktreeInfo = {

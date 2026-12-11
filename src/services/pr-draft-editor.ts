@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { privateTemporaryDirectory } from "./private-storage.ts";
 import { parseCommandArguments } from "../utils/command-args.ts";
 import { run } from "../utils/exec.ts";
@@ -31,6 +31,15 @@ export function readPrDraft(path: string): PrDraft {
   return { title, body: rest.startsWith("\r\n") ? rest.slice(2) : rest.startsWith("\n") ? rest.slice(1) : "" };
 }
 
+export function resolveEditorCommand(editor: string): string[] {
+  const trimmed = editor.trim();
+  if (!trimmed) return [];
+  if (isAbsolute(trimmed) && existsSync(trimmed) && statSync(trimmed).isFile()) {
+    return [trimmed];
+  }
+  return parseCommandArguments(trimmed);
+}
+
 export async function editPrDraft(seed: PrDraft, cwd: string, file?: string): Promise<PrDraftSession> {
   let directory: string | undefined;
   let path: string;
@@ -42,7 +51,7 @@ export async function editPrDraft(seed: PrDraft, cwd: string, file?: string): Pr
     if (directory) writeFileSync(path, `${seed.title}\n\n${seed.body}`, { mode: 0o600 });
     else if (!statSync(path).isFile()) throw new Error("PR draft must be a regular file.");
     const editor = (await run("git", ["var", "GIT_EDITOR"], { cwd })).stdout.trim();
-    const argv = existsSync(editor) && statSync(editor).isFile() ? [editor] : parseCommandArguments(editor);
+    const argv = resolveEditorCommand(editor);
     const executable = argv.shift();
     if (!executable) throw new Error("Configure an editor with git config core.editor, GIT_EDITOR, VISUAL, or EDITOR.");
     await run(executable, [...argv, path], { cwd, stdio: "inherit", timeoutMs: 0 });
