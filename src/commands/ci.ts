@@ -67,7 +67,7 @@ export function registerCiCommand(program: Command): void {
       } catch (err) { fail(err instanceof Error ? err.message : String(err), { code: "invalid_arguments" }); return; }
       if (!(await requireGitHubRepo()) || !(await requireAuth())) return;
       try {
-        const result = await collectCiEvidence({ target, run: options.run, maxBytes, context });
+        const result = await collectCiEvidence({ target, run: options.run, maxBytes, context, maxOutputBytes });
         capCiEvidenceOutput(result, maxOutputBytes, (value) => getFlags().json ? formatJsonOutput(value) : humanEvidence(value), "--max-output-bytes");
         if (jsonOut(result)) return;
         data(humanEvidence(result).trimEnd());
