@@ -5,7 +5,7 @@ import { DEFAULT_CONFIG } from "../src/services/config.ts";
 import { readAttachmentBodyFile } from "../src/services/github/attachments.ts";
 import { fetchCleanupClones } from "../src/services/projects/cleanup-fetch.ts";
 import { discoverProjects } from "../src/services/projects/discovery.ts";
-import { resolveApprovedSshCommand, safeTrackingFetch } from "../src/services/projects/git.ts";
+import { bareGitArgs, projectGit, resolveApprovedSshCommand, safeTrackingFetch } from "../src/services/projects/git.ts";
 import { refreshProjectIndex, updateProjectIndex } from "../src/services/projects/index-store.ts";
 import { projectHistory, readCloneStatus } from "../src/services/projects/status.ts";
 import { syncProjects } from "../src/services/projects/sync.ts";
@@ -116,6 +116,17 @@ afterEach(() => {
 });
 
 describe("trusted repository boundaries (rows 4, 17, 18, 20)", () => {
+  it("explicitly selects a normal checkout's metadata directory on older Git", async () => {
+    const { repo } = await createRepoWithRemote("ordinary");
+    const commonDir = join(repo, ".git");
+    expect(bareGitArgs(repo)).toEqual([]);
+    for (const allowBare of [undefined, false, true]) {
+      expect(bareGitArgs(commonDir, allowBare)).toEqual(["--git-dir", commonDir]);
+    }
+    const result = await projectGit(commonDir, ["rev-parse", "--absolute-git-dir"]);
+    expect(realpathSync(result.stdout.trim())).toBe(realpathSync(commonDir));
+  });
+
   it("skips tracked embedded bare repositories during discovery while preserving valid worktrees and top-level bare clones", async () => {
     const { repo } = await createRepoWithRemote("main");
     const embedded = join(repo, ".claude", "worktrees", "payload");

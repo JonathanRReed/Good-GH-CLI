@@ -5,7 +5,7 @@ import { NON_INTERACTIVE_ENV } from "../git/exec.ts";
 import { worktreeList, type WorktreeInfo } from "../git/worktree.ts";
 import { run, type RunOptions, type RunResult } from "../../utils/exec.ts";
 import { isEmbeddedBarePath } from "./hosts.ts";
-import { isBareDirectory } from "./paths.ts";
+import { repositoryDirectoryKind } from "./paths.ts";
 
 const NULL_DEVICE = process.platform === "win32" ? "NUL" : "/dev/null";
 export const DEFAULT_PROJECT_SSH_COMMAND = "ssh -oBatchMode=yes";
@@ -28,8 +28,10 @@ export const projectNetworkOptions: RunOptions = {
 export function projectLockPath(commonDir: string): string { return join(commonDir, "ggh.lock"); }
 
 export function bareGitArgs(cwd: string, allowBare?: boolean): string[] {
-  if (allowBare === true) return isBareDirectory(cwd) ? ["--git-dir", cwd] : [];
-  if (!isBareDirectory(cwd)) return [];
+  const kind = repositoryDirectoryKind(cwd);
+  if (!kind) return [];
+  // Older Git also requires explicit selection inside a normal checkout's .git.
+  if (kind === "checkout" || allowBare === true) return ["--git-dir", cwd];
   if (allowBare === false || isEmbeddedBarePath(cwd)) {
     throw new Error(`Refusing untrusted embedded bare repository: ${cwd}. Register it explicitly with ggh projects register to allow.`);
   }

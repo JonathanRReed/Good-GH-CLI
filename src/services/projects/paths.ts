@@ -40,10 +40,15 @@ export function samePath(left: string, right: string): boolean {
   return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
-export function isBareDirectory(path: string): boolean {
+export function repositoryDirectoryKind(path: string): "checkout" | "bare" | null {
   const canonical = projectPath(path);
-  if (basename(canonical) === ".git" || existsSync(join(canonical, ".git"))) return false;
-  return existsSync(join(canonical, "HEAD")) && existsSync(join(canonical, "objects")) && existsSync(join(canonical, "refs"));
+  if (existsSync(join(canonical, ".git"))) return null;
+  if (!["HEAD", "objects", "refs"].every(entry => existsSync(join(canonical, entry)))) return null;
+  return basename(canonical) === ".git" ? "checkout" : "bare";
+}
+
+export function isBareDirectory(path: string): boolean {
+  return repositoryDirectoryKind(path) === "bare";
 }
 
 /** Resolves a local `.git` gitdir pointer file without trusting symlinked `.git` files or symlinked target paths. */
