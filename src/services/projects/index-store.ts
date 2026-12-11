@@ -8,6 +8,7 @@ import { assertWindowsPrivateDirectory } from "../private-storage.ts";
 import { recordCompletedEffect } from "../runtime.ts";
 import { acquireProcessLock } from "../process-lock.ts";
 import { discoverProjects, projectExcluded, projectPath, redactRemoteUrl } from "./discovery.ts";
+import { isUntrustedEmbeddedBareClone } from "./hosts.ts";
 import type { Checkout, DiscoveryCoverage, IndexedClone, ProjectIndexFile, RemoteRepoId } from "./types.ts";
 
 export function projectIndexPath(configDir = getConfigDir()): string { return join(configDir, "projects.json"); }
@@ -122,6 +123,7 @@ export async function refreshProjectIndex(options: { configDir?: string; config?
     const checkoutOwners = new Map(discovered.clones.flatMap(clone => clone.checkouts.map(checkout => [checkout.path, clone.commonDir] as const)));
     for (const previous of current.clones) {
       if (clones.has(previous.commonDir)) continue;
+      if (isUntrustedEmbeddedBareClone(previous, current.registered, config)) continue;
       if (existsSync(previous.commonDir)) clones.set(previous.commonDir, previous);
       else if (!previous.missing || current.updatedAt !== before.updatedAt) clones.set(previous.commonDir, { ...previous, missing: true });
     }

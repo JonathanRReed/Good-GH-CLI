@@ -2,8 +2,7 @@ import { getConfig } from "../config.ts";
 import { acquireProcessLock } from "../process-lock.ts";
 import { startOperation, updateOperation, type StepState } from "../operations.ts";
 import { ExecError, run } from "../../utils/exec.ts";
-import { inventoryGitOptions, projectLockPath, projectNetworkOptions } from "./git.ts";
-import { worktreeList } from "../git/worktree.ts";
+import { bareGitArgs, inventoryGitOptions, projectLockPath, projectNetworkRunOptions, projectWorktreeList, resolveApprovedSshCommand } from "./git.ts";
 import { checkoutFileState, classifyTidyClone, directoryIdentity, missingPath, remoteOwnership, tidyDigest, tidySnapshot, type TidyAction, type TidyPlan } from "./tidy-plan.ts";
 import type { Clone } from "./types.ts";
 
@@ -14,33 +13,35 @@ export function assertTidyApproval(provided: string, plan: TidyPlan): void {
 export const tidyLockPath = projectLockPath;
 async function effect(action: TidyAction): Promise<void> {
   const cwd = action.proof.commonDir;
+  const bareArgs = bareGitArgs(cwd, true);
   const options = { ...inventoryGitOptions, cwd, timeoutMs: 30000 };
   switch (action.kind) {
     case "delete-local-branch":
       // A branch planned after its checkout's removal must never be deleted under a live checkout.
-      if ((await worktreeList(cwd, inventoryGitOptions)).some(tree => tree.branch === action.branch)) throw new Error("Branch is checked out in a worktree; changed after preview");
+      if ((await projectWorktreeList(cwd, { ...inventoryGitOptions, allowBare: true })).some(tree => tree.branch === action.branch)) throw new Error("Branch is checked out in a worktree; changed after preview");
       // update-ref supplies an atomic expected-old-OID check. No branch -D race.
-      await run("git", ["-c", "core.hooksPath=", "update-ref", "--no-deref", "-d", `refs/heads/${action.branch}`, action.tip], options);
+      await run("git", ["-c", "safe.bareRepository=explicit", "-c", "core.hooksPath=", ...bareArgs, "update-ref", "--no-deref", "-d", `refs/heads/${action.branch}`, action.tip], options);
       return;
     case "delete-remote-branch": {
       const owned = await remoteOwnership(cwd, action.branch);
       if (!owned || owned.destination !== action.destination || owned.login !== action.login) throw new Error("Remote ownership or destination changed");
-      const networkOptions = { ...projectNetworkOptions, cwd, timeoutMs: 30000 };
-      const remote = await run("git", ["ls-remote", "--refs", "--", action.destination, `refs/heads/${action.branch}`], networkOptions);
+      const sshCommand = await resolveApprovedSshCommand(cwd, { allowBare: true });
+      const networkOptions = { ...projectNetworkRunOptions(sshCommand), cwd, timeoutMs: 30000 };
+      const remote = await run("git", ["-c", "safe.bareRepository=explicit", "-c", "protocol.ext.allow=never", "-c", `core.sshCommand=${sshCommand}`, ...bareArgs, "ls-remote", "--refs", "--", action.destination, `refs/heads/${action.branch}`], networkOptions);
       if (remote.stdout.trim() !== `${action.tip}\trefs/heads/${action.branch}`) throw new Error("Remote tip changed after preview");
       // Send to the pinned URL, so a concurrent origin URL edit cannot redirect it.
-      await run("git", ["-c", "core.hooksPath=", "push", "--no-follow-tags", "--no-mirror", `--force-with-lease=refs/heads/${action.branch}:${action.tip}`, "--", action.destination, `:refs/heads/${action.branch}`], networkOptions);
+      await run("git", ["-c", "safe.bareRepository=explicit", "-c", "protocol.ext.allow=never", "-c", `core.sshCommand=${sshCommand}`, "-c", "core.hooksPath=", ...bareArgs, "push", "--no-follow-tags", "--no-mirror", `--force-with-lease=refs/heads/${action.branch}:${action.tip}`, "--", action.destination, `:refs/heads/${action.branch}`], networkOptions);
       return;
     }
     case "remove-checkout":
       if (await checkoutFileState(action.checkout, action.allowIgnored) !== action.fileState) throw new Error("Checkout file state changed after preview");
-      await run("git", ["worktree", "remove", "--", action.checkout.path], options);
+      await run("git", ["-c", "safe.bareRepository=explicit", ...bareArgs, "worktree", "remove", "--", action.checkout.path], options);
       return;
     case "prune-worktree-metadata":
       // Remove only the approved entries. A clone-wide prune would act on entries nobody approved.
       for (const entry of action.entries) {
         if (!missingPath(entry.path)) throw new Error("Checkout path reappeared; changed after preview");
-        await run("git", ["worktree", "remove", "--", entry.path], options);
+        await run("git", ["-c", "safe.bareRepository=explicit", ...bareArgs, "worktree", "remove", "--", entry.path], options);
       }
       return;
   }

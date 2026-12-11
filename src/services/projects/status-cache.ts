@@ -48,12 +48,43 @@ function status(value: unknown): CloneStatus {
   };
 }
 
+const MAX_STATUS_CACHE_BYTES = 32 * 1024 * 1024;
+const MAX_CACHED_TEXT_CHARS = 1024;
+
+function boundText(value: string): string {
+  return value.length <= MAX_CACHED_TEXT_CHARS ? value : value.slice(0, MAX_CACHED_TEXT_CHARS);
+}
+
+function sanitizeField<T>(state: FieldState<T>, mapValue: (value: T) => T = (v) => v): FieldState<T> {
+  if (state.state === "ok") return { ...state, value: mapValue(state.value) };
+  if (state.state === "unknown") return { ...state, reason: boundText(state.reason) };
+  return { ...state, message: boundText(state.message) };
+}
+
+function sanitizeCloneStatus(item: CloneStatus): CloneStatus {
+  return {
+    ...item,
+    checkouts: item.checkouts.map((entry) => ({
+      ...entry,
+      dirty: sanitizeField(entry.dirty),
+      upstream: sanitizeField(entry.upstream),
+      operation: sanitizeField(entry.operation),
+    })),
+    stashes: sanitizeField(item.stashes),
+    newestStash: sanitizeField(item.newestStash, (value) => value === null ? null : boundText(value)),
+    unpublished: sanitizeField(item.unpublished),
+    mergedBranches: sanitizeField(item.mergedBranches),
+    lastCommit: sanitizeField(item.lastCommit, (value) => value === null ? null : { ...value, subject: boundText(value.subject) }),
+  };
+}
+
 export function readProjectStatusCache(scope: string, configDir = getConfigDir()): StatusSnapshot | null {
   privateProjectDirectory(configDir, false);
   const file = projectStatusPath(configDir);
   const info = lstatSync(file, { throwIfNoEntry: false });
   if (!info) return null;
-  if (!info.isFile() || info.isSymbolicLink() || info.size > 32 * 1024 * 1024 || (process.getuid && info.uid !== process.getuid()) || (process.platform !== "win32" && (info.mode & 0o077) !== 0)) throw new Error(`Unsafe project status cache: ${file}`);
+  if (!info.isFile() || info.isSymbolicLink() || (process.getuid && info.uid !== process.getuid()) || (process.platform !== "win32" && (info.mode & 0o077) !== 0)) throw new Error(`Unsafe project status cache: ${file}`);
+  if (info.size > MAX_STATUS_CACHE_BYTES) return null;
   try {
     const row = object(JSON.parse(readFileSync(file, "utf8")));
     if (row.version !== 1 || row.scope !== scope) return null;
@@ -67,9 +98,14 @@ export async function writeProjectStatusCache(scope: string, statuses: CloneStat
   const temporary = join(configDir, `.projects-status.${randomUUID()}.tmp`);
   try {
     readProjectStatusCache(scope, configDir);
-    const snapshot: StatusSnapshot = { version: 1, scope, observedAt: new Date().toISOString(), statuses };
+    const snapshot: StatusSnapshot = { version: 1, scope, observedAt: new Date().toISOString(), statuses: statuses.map(sanitizeCloneStatus) };
+    const serialized = `${JSON.stringify(snapshot)}\n`;
+    if (Buffer.byteLength(serialized, "utf8") > MAX_STATUS_CACHE_BYTES) {
+      await unlink(projectStatusPath(configDir)).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; });
+      return;
+    }
     const handle = await open(temporary, "wx", 0o600);
-    try { await handle.writeFile(`${JSON.stringify(snapshot)}\n`, "utf8"); await handle.sync(); } finally { await handle.close(); }
+    try { await handle.writeFile(serialized, "utf8"); await handle.sync(); } finally { await handle.close(); }
     await replaceFile(temporary, projectStatusPath(configDir));
   } finally {
     try { await unlink(temporary).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; }); }

@@ -2,6 +2,7 @@ import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { getConfig } from "../config.ts";
 import { readStackRecoveryFromCommonDir } from "../git/stack.ts";
 import { projectGit, projectPool } from "./git.ts";
+import { isBareClone } from "./hosts.ts";
 import { lostGraph, lostReflogs, lostRefs, reachableLostCommits } from "./lost-inventory.ts";
 import { fetchedAt, freshClone, hostClaims } from "./tidy-plan.ts";
 import { REFLOG_LIMIT } from "./reflog.ts";
@@ -40,9 +41,10 @@ async function findLostClone(input: Clone, config: ReturnType<typeof getConfig>)
     return result;
   }
   const commonDir = clone.commonDir;
+  const bareOption = isBareClone(clone) ? { allowBare: true } : undefined;
   const base = { commonDir, path: null, createdBy: "unknown" as const };
   try {
-    const refs = await lostRefs(commonDir);
+    const refs = await lostRefs(commonDir, bareOption);
     const branches = refs.filter(ref => ref.ref.startsWith("refs/heads/"));
     let checkpoint: Awaited<ReturnType<typeof readStackRecoveryFromCommonDir>> = null;
     try { checkpoint = await readStackRecoveryFromCommonDir(commonDir); }
@@ -62,7 +64,7 @@ async function findLostClone(input: Clone, config: ReturnType<typeof getConfig>)
       reserved.add(name); suggested.add(head);
       return [["git", "-C", cwd, "branch", name, head]];
     };
-    const graph = await lostGraph(commonDir, targets.map(target => target.head));
+    const graph = await lostGraph(commonDir, targets.map(target => target.head), [], bareOption);
     const reachable = reachableLostCommits(targets.map(target => [target.head]), graph);
     const unpublished: { item: Extract<LostItem, { kind: "unpublished" }>; oids: string[] }[] = [];
     const membership = new Map<string, number>();
@@ -87,7 +89,7 @@ async function findLostClone(input: Clone, config: ReturnType<typeof getConfig>)
       result.items.push(item);
     }
     const reflogs = await lostReflogs(clone, branches);
-    const orphanGraph = await lostGraph(commonDir, reflogs.flatMap(log => log.tips), ["--all", ...heads, ...preimages.map(entry => entry.originalTip)]);
+    const orphanGraph = await lostGraph(commonDir, reflogs.flatMap(log => log.tips), ["--all", ...heads, ...preimages.map(entry => entry.originalTip)], bareOption);
     const orphaned = reachableLostCommits(reflogs.map(log => log.tips), orphanGraph);
     const reflogOids = new Set<string>();
     for (const [index, target] of reflogs.entries()) {
@@ -100,7 +102,7 @@ async function findLostClone(input: Clone, config: ReturnType<typeof getConfig>)
     }
     result.clones.push({ commonDir, name: clone.displayName, fetchedAt: fetchedAt(commonDir), uniqueCommits: new Set([...membership.keys(), ...reflogOids]).size,
       branches: unpublished.filter(({ item }) => item.branch !== null).length, detachedHeads: unpublished.filter(({ item }) => item.branch === null).length });
-    const stashText = refs.some(ref => ref.ref === "refs/stash") ? (await projectGit(commonDir, ["reflog", "show", "--date=iso-strict", "--format=%gd%x00%H%x00%cI%x00%gs", "refs/stash"])).stdout : "";
+    const stashText = refs.some(ref => ref.ref === "refs/stash") ? (await projectGit(commonDir, ["reflog", "show", "--date=iso-strict", "--format=%gd%x00%H%x00%cI%x00%gs", "refs/stash"], undefined, undefined, bareOption)).stdout : "";
     const stashes = stashText.split("\n").filter(Boolean).map((line, i) => {
       const [, oid = "", date = "", message = ""] = line.split("\0"); return { ref: `stash@{${i}}`, oid, date, message };
     });

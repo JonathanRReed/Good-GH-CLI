@@ -17,7 +17,7 @@ export async function reflogWork(commonDir: string, target: { branch: string } |
   const truncated = entries.length > REFLOG_LIMIT;
   const tips = [...new Set(entries.slice(0, REFLOG_LIMIT))];
   if (!tips.length) return { commits: [], truncated };
-  const output = await projectGit(commonDir, ["--no-replace-objects", "rev-list", ...tips, "--not", "--remotes", ...onlyOrphaned ? ["--all", ...checkoutHeads] : [], "--"]);
+  const output = await projectGit(commonDir, ["--no-replace-objects", "rev-list", ...tips, "--not", "--remotes", ...onlyOrphaned ? ["--all", ...checkoutHeads] : [], "--"], undefined, undefined, { allowBare: true });
   return { commits: output.stdout.trim().split(/\r?\n/).filter(Boolean), truncated };
 }
 export async function protectReflog(commonDir: string, target: Parameters<typeof reflogWork>[1]): Promise<void> {

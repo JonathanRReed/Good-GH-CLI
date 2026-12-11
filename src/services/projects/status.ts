@@ -1,6 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { projectGit, projectPool } from "./git.ts";
+import { isBareClone, isUntrustedEmbeddedBareClone } from "./hosts.ts";
 import type { Checkout, CheckoutStatus, Clone, CloneStatus, CommitSummary, FieldState } from "./types.ts";
 
 function ok<T>(value: T): FieldState<T> { return { state: "ok", value, observedAt: new Date().toISOString() }; }
@@ -61,46 +62,56 @@ async function checkoutStatus(checkout: Checkout, commonDir: string, deadlineMs:
   return { path: checkout.path, ...status.value, operation: operation(checkout) };
 }
 
+const MAX_SUBJECT_CHARS = 1024;
+function boundSubject(text: string): string {
+  return text.length <= MAX_SUBJECT_CHARS ? text : text.slice(0, MAX_SUBJECT_CHARS);
+}
+
 interface Ref { name: string; oid: string; symbolic: string; committedAt: string; subject: string }
 function parseRefs(text: string): Ref[] {
   return text.split("\n").filter(Boolean).map(line => {
     const [name = "", oid = "", symbolic = "", committedAt = "", subject = ""] = line.split("\0");
-    return { name, oid, symbolic, committedAt, subject };
+    return { name, oid, symbolic, committedAt, subject: boundSubject(subject) };
   });
 }
 
 async function readCloneFields(clone: Clone, options: { deadlineMs?: number }): Promise<Omit<CloneStatus, "checkouts">> {
+  if (isUntrustedEmbeddedBareClone(clone)) {
+    const blocked = unknown<never>("Refused untrusted embedded bare repository");
+    return { commonDir: clone.commonDir, unpublished: blocked, mergedBranches: blocked, lastCommit: blocked, stashes: blocked, newestStash: blocked };
+  }
   const deadline = Date.now() + (options.deadlineMs ?? 3000);
   const cwd = clone.checkouts.find(checkout => existsSync(checkout.path) && !checkout.bare)?.path ?? clone.commonDir;
-  const refs = await field(async () => parseRefs((await projectGit(cwd, ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)%00%(committerdate:iso-strict)%00%(subject)", "refs/heads/", "refs/remotes/", "refs/stash"], deadline)).stdout));
+  const bareOption = isBareClone(clone) ? { allowBare: true } : undefined;
+  const refs = await field(async () => parseRefs((await projectGit(cwd, ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)%00%(committerdate:iso-strict)%00%(subject)", "refs/heads/", "refs/remotes/", "refs/stash"], deadline, undefined, bareOption)).stdout));
   const stashPromise = refs.state === "ok" && !refs.value.some(ref => ref.name === "refs/stash") ? Promise.resolve(ok<string[]>([]))
-    : field(async () => (await projectGit(cwd, ["stash", "list", "--format=%s"], deadline)).stdout.split("\n").filter(Boolean));
+    : field(async () => (await projectGit(cwd, ["stash", "list", "--format=%s"], deadline, undefined, bareOption)).stdout.split("\n").filter(Boolean));
   const unpublishedPromise: Promise<CloneStatus["unpublished"]> = refs.state === "ok" ? field(async () => {
     const targets = refs.value.filter(ref => ref.name.startsWith("refs/heads/")).map(ref => ({ ref: ref.name, target: ref.oid }));
     for (const checkout of clone.checkouts) if (!checkout.branch && checkout.head) targets.push({ ref: checkout.head, target: checkout.head });
     const unique = [...new Map(targets.map(target => [target.ref, target])).values()];
     if (!unique.length) return [];
-    const graph = (await projectGit(cwd, ["rev-list", "--topo-order", "--parents", ...new Set(unique.map(target => target.target)), "--not", "--remotes", "--"], deadline)).stdout;
+    const graph = (await projectGit(cwd, ["rev-list", "--topo-order", "--parents", ...new Set(unique.map(target => target.target)), "--not", "--remotes", "--"], deadline, undefined, bareOption)).stdout;
     return countUnpublished(unique, graph);
   }) : Promise.resolve(refs);
   const remoteDefault = refs.state === "ok" ? refs.value.find(ref => ref.name === "refs/remotes/origin/HEAD" && ref.symbolic)?.symbolic
     ?? refs.value.find(ref => ref.name.startsWith("refs/remotes/") && ref.name.endsWith("/HEAD") && ref.symbolic)?.symbolic : undefined;
   const mergedPromise: Promise<CloneStatus["mergedBranches"]> = refs.state !== "ok" ? Promise.resolve(refs)
     : !remoteDefault ? Promise.resolve(unknown("Remote default branch is unknown; set its remote-tracking HEAD after a fetch"))
-      : field(async () => (await projectGit(cwd, ["for-each-ref", `--merged=${remoteDefault}`, "--format=%(refname:short)", "refs/heads/"], deadline)).stdout.split("\n").filter(Boolean));
+      : field(async () => (await projectGit(cwd, ["for-each-ref", `--merged=${remoteDefault}`, "--format=%(refname:short)", "refs/heads/"], deadline, undefined, bareOption)).stdout.split("\n").filter(Boolean));
   const head = clone.checkouts.find(checkout => checkout.head)?.head ?? (refs.state === "ok" ? refs.value.filter(ref => ref.name.startsWith("refs/heads/")).sort((a, b) => b.committedAt.localeCompare(a.committedAt))[0]?.oid : undefined);
   const ref = refs.state === "ok" ? refs.value.find(ref => ref.oid === head) : undefined;
   const lastPromise: Promise<CloneStatus["lastCommit"]> = !head ? Promise.resolve(refs.state === "ok" ? ok(null) : refs)
     : ref ? Promise.resolve(ok({ oid: ref.oid, subject: ref.subject, committedAt: ref.committedAt }))
-      : field(async () => parseCommits((await projectGit(cwd, ["log", "-1", "--format=%H%x00%cI%x00%s", head, "--"], deadline)).stdout)[0] ?? null);
+      : field(async () => parseCommits((await projectGit(cwd, ["log", "-1", "--no-show-signature", "--format=%H%x00%cI%x00%s", head, "--"], deadline, undefined, bareOption)).stdout)[0] ?? null);
   const [stash, unpublished, mergedBranches, lastCommit] = await Promise.all([stashPromise, unpublishedPromise, mergedPromise, lastPromise]);
   return { commonDir: clone.commonDir, unpublished, mergedBranches, lastCommit,
     stashes: stash.state === "ok" ? ok(stash.value.length) : stash,
-    newestStash: stash.state === "ok" ? ok(stash.value[0] ?? null) : stash };
+    newestStash: stash.state === "ok" ? ok(stash.value[0] !== undefined ? boundSubject(stash.value[0]) : null) : stash };
 }
 
 export function parseCommits(text: string): CommitSummary[] {
-  return text.split("\n").filter(Boolean).map(line => { const [oid = "", committedAt = "", subject = ""] = line.split("\0"); return { oid, committedAt, subject }; });
+  return text.split("\n").filter(Boolean).map(line => { const [oid = "", committedAt = "", subject = ""] = line.split("\0"); return { oid, committedAt, subject: boundSubject(subject) }; });
 }
 
 // Git emits children before parents. Propagate each tip's membership once through
@@ -145,12 +156,17 @@ export async function readProjectStatuses(clones: readonly Clone[], options: { w
 }
 
 export async function projectHistory(clone: Clone, status: CloneStatus): Promise<{ recent: FieldState<CommitSummary[]>; unpublished: FieldState<CommitSummary[]> }> {
+  if (isUntrustedEmbeddedBareClone(clone)) {
+    const blocked = unknown<CommitSummary[]>("Refused untrusted embedded bare repository");
+    return { recent: blocked, unpublished: blocked };
+  }
   const deadline = Date.now() + 3000;
+  const bareOption = isBareClone(clone) ? { allowBare: true } : undefined;
   const head = clone.checkouts.find(checkout => checkout.head)?.head ?? (status.lastCommit.state === "ok" ? status.lastCommit.value?.oid : undefined);
   const refs = status.unpublished.state === "ok" ? status.unpublished.value.filter(ref => ref.commits > 0).map(ref => ref.ref) : [];
   const [recent, unpublished] = await Promise.all([
-    head ? field(async () => parseCommits((await projectGit(clone.commonDir, ["log", "-5", "--format=%H%x00%cI%x00%s", head, "--"], deadline)).stdout)) : Promise.resolve(ok<CommitSummary[]>([])),
-    refs.length ? field(async () => parseCommits((await projectGit(clone.commonDir, ["log", "-5", "--format=%H%x00%cI%x00%s", ...refs, "--not", "--remotes", "--"], deadline)).stdout)) : Promise.resolve(status.unpublished.state === "ok" ? ok<CommitSummary[]>([]) : status.unpublished),
+    head ? field(async () => parseCommits((await projectGit(clone.commonDir, ["log", "-5", "--no-show-signature", "--format=%H%x00%cI%x00%s", head, "--"], deadline, undefined, bareOption)).stdout)) : Promise.resolve(ok<CommitSummary[]>([])),
+    refs.length ? field(async () => parseCommits((await projectGit(clone.commonDir, ["log", "-5", "--no-show-signature", "--format=%H%x00%cI%x00%s", ...refs, "--not", "--remotes", "--"], deadline, undefined, bareOption)).stdout)) : Promise.resolve(status.unpublished.state === "ok" ? ok<CommitSummary[]>([]) : status.unpublished),
   ]);
   return { recent, unpublished };
 }
