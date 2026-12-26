@@ -124,6 +124,15 @@ describe("gh response cache", () => {
     expect(calls).toBe(1);
   });
 
+  it("keeps the newer response on disk when the first fetch finishes last", async () => {
+    let finish!: (value: string) => void;
+    const first = cached("issues", () => new Promise<string>((resolve) => { finish = resolve; }));
+    expect(await cached("issues", async () => "new")).toBe("new");
+    finish("old");
+    expect(await first).toBe("old");
+    expect(await cached("issues", async () => "miss")).toBe("new");
+  });
+
   it("refetches once the entry is stale", async () => {
     let calls = 0;
     const fetcher = async () => ({ value: ++calls });

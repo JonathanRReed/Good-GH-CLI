@@ -1,3 +1,4 @@
+import { acquireProcessLock } from "./process-lock.ts";
 import { assertWindowsPrivateDirectory, PrivateStorageError } from "./private-storage.ts";
 import { chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -57,6 +58,7 @@ interface CacheEntry<T> {
   version: number;
   key: string;
   at: number;
+  startedAt?: number;
   value: T;
 }
 
@@ -106,10 +108,20 @@ export async function cached<T>(key: string, fetcher: () => Promise<T>, options:
     const age = entry ? Date.now() - entry.at : -1;
     if (entry && entry.key === key && age >= 0 && age < ttlMs) return entry.value;
   }
+  // Order overlapping requests by start time across CLI processes. TTL still starts at publication.
+  const startedAt = performance.timeOrigin + performance.now();
   const value = await fetcher();
   if (directoryIdentity(dir) !== identity) return value;
   try {
-    atomicWrite(dir, name, JSON.stringify({ version: CACHE_VERSION, key, at: Date.now(), value }));
+    const release = await acquireProcessLock(join(dir, name + ".lock"), 500);
+    try {
+      if (directoryIdentity(dir) !== identity) return value;
+      const latest = readEntry<T>(dir, name);
+      if (latest && typeof latest.startedAt === "number" && latest.startedAt > startedAt) return value;
+      atomicWrite(dir, name, JSON.stringify({ version: CACHE_VERSION, key, startedAt, at: Date.now(), value }));
+    } finally {
+      await release();
+    }
   } catch {
     // A cache write is optional; the fresh response remains usable.
   }
